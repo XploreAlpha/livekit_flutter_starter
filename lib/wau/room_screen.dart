@@ -138,14 +138,11 @@ class _RoomScreenState extends State<RoomScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.videocam_off_outlined,
-                size: 48, color: theme.colorScheme.outline),
+            Icon(Icons.videocam_off_outlined, size: 48, color: theme.colorScheme.outline),
             const SizedBox(height: 12),
-            Text('摄像头已关(语音是通的)',
-                style: theme.textTheme.bodyMedium),
+            Text('摄像头已关(语音是通的)', style: theme.textTheme.bodyMedium),
             const SizedBox(height: 4),
-            Text('想给主机看画面就点下面的摄像头按钮',
-                style: theme.textTheme.bodySmall),
+            Text('想给主机看画面就点下面的摄像头按钮', style: theme.textTheme.bodySmall),
           ],
         ),
       );
@@ -222,9 +219,7 @@ class _RoomScreenState extends State<RoomScreen> {
             height: 60,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: active
-                  ? theme.colorScheme.primaryContainer
-                  : theme.colorScheme.surfaceContainerHighest,
+              color: active ? theme.colorScheme.primaryContainer : theme.colorScheme.surfaceContainerHighest,
             ),
             child: busy
                 ? const Padding(

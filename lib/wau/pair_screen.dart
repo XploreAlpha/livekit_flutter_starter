@@ -177,18 +177,12 @@ class _PairScreenState extends State<PairScreen> {
               padding: const EdgeInsets.all(24),
               children: [
                 const SizedBox(height: 24),
-                Icon(Icons.hub_outlined,
-                    size: 56, color: theme.colorScheme.primary),
+                Icon(Icons.hub_outlined, size: 56, color: theme.colorScheme.primary),
                 const SizedBox(height: 16),
-                Text('WAU 主机',
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.headlineSmall),
+                Text('WAU 主机', textAlign: TextAlign.center, style: theme.textTheme.headlineSmall),
                 const SizedBox(height: 8),
-                Text('扫主机屏幕上的二维码,10 秒连上',
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.bodyMedium),
+                Text('扫主机屏幕上的二维码,10 秒连上', textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
                 const SizedBox(height: 32),
-
                 FilledButton.icon(
                   onPressed: _busy ? null : _openScanner,
                   icon: const Icon(Icons.qr_code_scanner),
@@ -207,7 +201,6 @@ class _PairScreenState extends State<PairScreen> {
                   ),
                 ),
                 const SizedBox(height: 24),
-
                 TextField(
                   controller: _controller,
                   maxLines: 3,
@@ -244,7 +237,6 @@ class _PairScreenState extends State<PairScreen> {
                     minimumSize: const Size.fromHeight(48),
                   ),
                 ),
-
                 if (_error.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   Container(
@@ -255,13 +247,10 @@ class _PairScreenState extends State<PairScreen> {
                     ),
                     child: Row(
                       children: [
-                        Icon(Icons.error_outline,
-                            color: theme.colorScheme.onErrorContainer),
+                        Icon(Icons.error_outline, color: theme.colorScheme.onErrorContainer),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Text(_error,
-                              style: TextStyle(
-                                  color: theme.colorScheme.onErrorContainer)),
+                          child: Text(_error, style: TextStyle(color: theme.colorScheme.onErrorContainer)),
                         ),
                       ],
                     ),

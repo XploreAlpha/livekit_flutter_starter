@@ -64,8 +64,8 @@ class WauSession extends ChangeNotifier {
 
   /// 本地视频轨(摄像头开了才有)。
   lk.LocalVideoTrack? get localVideoTrack {
-    for (final pub in _room.localParticipant?.videoTrackPublications ??
-        const <lk.LocalTrackPublication<lk.LocalVideoTrack>>[]) {
+    for (final pub
+        in _room.localParticipant?.videoTrackPublications ?? const <lk.LocalTrackPublication<lk.LocalVideoTrack>>[]) {
       final t = pub.track;
       if (t != null) return t;
     }

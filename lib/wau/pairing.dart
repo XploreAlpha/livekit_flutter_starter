@@ -190,9 +190,8 @@ class PairClient {
     http.Client? client,
   }) async {
     final httpClient = client ?? http.Client();
-    final base = payload.pairBase.endsWith('/')
-        ? payload.pairBase.substring(0, payload.pairBase.length - 1)
-        : payload.pairBase;
+    final base =
+        payload.pairBase.endsWith('/') ? payload.pairBase.substring(0, payload.pairBase.length - 1) : payload.pairBase;
     final uri = Uri.parse('$base/api/pair/token');
 
     http.Response resp;
