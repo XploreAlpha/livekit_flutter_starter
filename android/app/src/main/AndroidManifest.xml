@@ -1,8 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
-        android:label="Voice Assistant"
+        android:label="WAU 主机"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -42,7 +43,11 @@
             <data android:mimeType="text/plain"/>
         </intent>
     </queries>
+    <!-- 🚨 INTERNET 原来只在 debug/profile 里有 ⇒ **release 包连不上网** -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- ⭐ 扫码配对要相机 -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- ⭐ 语音遥控(主机那边在听) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />

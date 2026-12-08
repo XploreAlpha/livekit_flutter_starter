@@ -1,91 +1,151 @@
-<img src="./.github/assets/app-icon.png" alt="Voice assistant app icon" width="100" height="100">
+# WAU 主机 · 手机端(wau_phone_app)
 
-# Flutter Agent Starter
+> ⭐ **它是 WAU AI Agent 主机的「遥控器」**,不是另一个 LiveKit demo。
+>
+> 主机上跑着「接线员」(`wau-voice-agent`)—— 它收语音 → 调 WAU 内核派活 →
+> 回答案 + 开 A2UI 窗口。
+> **手机只负责三件事**:扫码配对 → 进房间 → 送语音 / 送照片。
 
-This starter app template for [LiveKit Agents](https://docs.livekit.io/agents/overview/) provides a simple voice interface using the [LiveKit Flutter SDK](https://github.com/livekit/client-sdk-flutter). It supports [voice](https://docs.livekit.io/agents/start/voice-ai/), [transcriptions](https://docs.livekit.io/agents/build/text/), [live video input](https://docs.livekit.io/agents/build/vision/#video), and [virtual avatars](https://docs.livekit.io/agents/integrations/avatar/).
+---
 
-This template is compatible with iOS, macOS, Android, and web. It is free for you to use or modify as you see fit.
+## 一、它做什么
 
-<img src="./.github/assets/screenshot.png" alt="Voice Assistant Screenshot" height="500">
+```
+┌──────────────┐   ① 扫码(二维码里只有定位信息,无凭据)
+│   手机        │ ─────────────────────────────────────► ┌──────────────┐
+│ wau_phone_app│   ② 换一张短期 join token(1 小时)        │  WAU 主机    │
+│              │ ◄───────────────────────────────────── │ 接线员       │
+│ 麦克风 ──────┼──③ WebRTC 音频(语音遥控)───────────────►│ wau-voice-   │
+│ 摄像头(可关)┼──► WebRTC 视频(给主机看实时画面)         │  agent       │
+│ 拍照 ────────┼──④ data message(topic=wau-photo)──────►│  → 落盘本地 │
+└──────────────┘                                          └──────────────┘
+```
 
-## Getting started
+| 能力 | 实现 | 说明 |
+|---|---|---|
+| 扫码配对 | `mobile_scanner` | 二维码内容 = 主机生成的 JSON(见下) |
+| 换 token | `http` POST `/api/pair/token` | ⚠️ 主机非回环暴露时**要配对码** |
+| 进房 | `livekit_client` | 自建 SFU 用 `ws://`;LiveKit Cloud 用 `wss://` |
+| 语音 | 麦克风轨(默认开) | 主机那边在听 |
+| 实时画面 | 摄像头轨(默认关) | 省电 + 隐私;按需开 |
+| 拍照 | `image_picker` → `publishData` | **一张确定的照片**,不是抽帧 |
 
+### 🚨 零长期凭据
 
-This will create a new Flutter project in the current directory. Install dependencies and run the app:
+每次进房都现换一张**短期** join token(1 小时)。
+手机本地只存:主机定位信息(SN/地址/房间)+ 配对码。
+⇒ 主机那边 key 泄露,影响面也只到 1 小时。
+
+---
+
+## 二、二维码格式(⚠️ 与主机的对偶契约)
+
+主机侧:`wau-voice-agent/wau_voice_agent/pairing.py` 的 `pairing_payload()`。
+**那边改这边必须跟着改**(`test/pairing_test.dart` 把格式钉死了)。
+
+```json
+{
+  "sf": "wau://pair",
+  "sn": "dev-inamoto888-IMINI-Series",
+  "host": "ws://100.125.198.80:7880",
+  "pair": "http://100.125.198.80:9110",
+  "room": "wau-host-dev-inamoto888-IMINI-Series",
+  "code_required": "1"
+}
+```
+
+🚨 **`host` 与 `pair` 不是一回事**:
+
+| 字段 | 是什么 | 拿来干什么 |
+|---|---|---|
+| `host` | **WebSocket**(LiveKit) | **进房** |
+| `pair` | **HTTP**(配对服务) | **换 token** |
+
+混用必然失败。也认 `wau://pair?sn=..&host=..` 这种 URI 形态。
+
+**二维码里没有任何凭据** ⇒ 扫到码的人**不能**直接进房,
+必须调配对服务换 token(那一步才有鉴权)。
+
+---
+
+## 三、跑起来
+
+### 1. 依赖
+
 ```bash
 flutter pub get
-flutter run
 ```
 
-Note: You may need to configure signing certificates in Xcode if building to a real iOS device.
+### 2. 🚨 `livekit_ffi` 的坑(必读)
 
-The app is configured to connect to the LiveKit homepage agent by default, which you can also try at [livekit.com](https://www.livekit.com). To point the app at your own agent (see [Connect to your agent](#connect-to-your-agent)).
+`livekit_ffi` 的 native asset hook 会从 GitHub releases **下载预编译库**,
+而 **Dart 的 `http.get` 不走环境代理** ⇒ 国内直连 GitHub 会超时
+(实测:`TimeoutException after 0:01:00`)。
 
-> [!NOTE]
-> To setup without the LiveKit CLI, clone the repository and then either create the `assets/.env` file manually from a copy of `.env.example`. The env file is optional: without any configuration, the app connects to a default agent — the same one featured on the [LiveKit homepage](https://livekit.io) — so you can try it out right away.
+**解决**:手工预取,放到 pub cache 的包根目录 ⇒ hook 走「Local mode」不再下载。
 
-## Connect to your agent
-
-To switch from the default agent to your own, you first need a LiveKit agent to speak with. For a no-code setup, use the [Agent Builder](https://docs.livekit.io/agents/start/builder/). For more customization, try our starter agent for [Python](https://github.com/livekit-examples/agent-starter-python), [Node.js](https://github.com/livekit-examples/agent-starter-node), or [create your own from scratch](https://docs.livekit.io/agents/start/voice-ai/).
-
-Second, you need a token server. For development, the easiest option is the [sandbox token server](https://docs.livekit.io/frontends/authentication/tokens/sandbox-token-server/): enable it from your project's **Options** on the [Settings](https://cloud.livekit.io/projects/p_/settings/project) page in LiveKit Cloud and copy the `sandboxId`.
-
-Then fill the `LIVEKIT_SANDBOX_ID` in your `assets/.env`:
-
-```swift
-LIVEKIT_SANDBOX_ID=<your-sandbox-id>
+```bash
+# Linux x64
+V=0.16.0; T=x86_64-unknown-linux-gnu
+curl -sSL -o /tmp/lkffi.zip \
+  "https://github.com/livekit/rust-sdks/releases/download/livekit-ffi/v$V/build-$T.zip"
+unzip -o -j /tmp/lkffi.zip liblivekit_ffi.so -d \
+  ~/.pub-cache/hosted/pub.flutter-io.cn/livekit_ffi-$V/
 ```
 
-or modify `lib/controllers/app_ctrl.dart` to replace the `SandboxTokenSource` with your own token source implementation (development-only hardcoded credentials are also supported there).
+各平台 triple 见 `livekit_ffi/hook/build.dart` 的 `_targetTriple()`:
 
-## Feature overview
+| 平台 | triple | 库名 |
+|---|---|---|
+| Android arm64 | `aarch64-linux-android` | `liblivekit_ffi.so` |
+| Android arm | `armv7-linux-androideabi` | `liblivekit_ffi.so` |
+| Android x64 | `x86_64-linux-android` | `liblivekit_ffi.so` |
+| iOS arm64 | `aarch64-apple-ios` | `liblivekit_ffi.dylib` |
+| Windows x64 | `x86_64-pc-windows-msvc` | `livekit_ffi.dll` |
 
-This starter app supports several features of the agents framework and is intended as a base you can adapt for your own use case.
+> ⚠️ **本机只验到 Linux**(analyze + 单测)。
+> 移动端编译(APK/IPA)**待用户在 Windows 上执行**。
 
-### Text, video, and voice input
+### 3. 跑测试
 
-This app supports:
+```bash
+flutter test        # 11 个测试(配对协议)
+flutter analyze     # 0 issue
+```
 
-- **Voice**: send microphone audio to your agent. **Requires microphone permissions.**
-- **Text**: send text input using the message bar.
-- **Video**: optionally share camera and/or screen share tracks to the room so your agent can process visual input (requires an agent/model that supports it).
+---
 
-Related docs:
+## 四、主机侧要对齐的配置
 
-- Voice agents: https://docs.livekit.io/agents/start/voice-ai/
-- Text: https://docs.livekit.io/agents/build/text/
-- Vision/video: https://docs.livekit.io/agents/build/vision/#video
-- Screen share: https://docs.livekit.io/home/client/tracks/screenshare/
+```bash
+# 主机 wau-voice-agent 的 env:
+WAU_HOST_SN=dev-host-001          # 房间名/身份由它派生(安全边界)
+WAU_PAIR_HOST=0.0.0.0             # 监听所有网卡 ⇒ 手机能连
+WAU_PAIR_CODE=842137              # 🚨 非回环必填(否则主机拒绝启动)
+WAU_PAIR_PUBLIC_BASE=http://<mesh IP>:9110   # 二维码里给手机的地址
+WAU_PHOTO_DIR=/home/<user>/wau-photos        # 照片落盘位置
+```
 
-If you have trouble with screen sharing, refer to the docs linked above for more setup instructions.
+---
 
-### Session
+## 五、目录
 
-The app is built around two core concepts:
+```
+lib/
+  main.dart              入口
+  wau/
+    pairing.dart         ⭐ 二维码解析 + 换 token(与主机的对偶契约)
+    store.dart           记住配对的主机 ⇒ 下次打开直接进房
+    session.dart         LiveKit 会话(进房/重连/拍照/开关)
+    pair_screen.dart     扫码页
+    room_screen.dart     控制台(麦克风/摄像头/拍照)
+test/
+  pairing_test.dart      ⭐ 配对协议测试(断言落在生产实采字节上)
+```
 
-- `livekit_client.Session`: connects to LiveKit, dispatches/observes the agent, and provides a message history via `session.messages` as well as helpers like `session.sendText(...)`.
-- `livekit_components.RoomContext` / `MediaDeviceContext`: manages local media tracks (microphone, camera, screen share) and their lifecycle.
+---
 
-### Preconnect audio buffer
+## 六、许可证
 
-This app enables `preConnectAudio` by default to capture and buffer audio before the room connection completes. This allows the connection to appear "instant" from the user's perspective and makes the app more responsive.
-
-To disable this feature, set `preConnectAudio` to `false` in `SessionOptions` when creating the `Session` (see `lib/controllers/app_ctrl.dart`).
-
-### Virtual avatar / agent video
-
-If your agent publishes a video track (for example via a [virtual avatar](https://docs.livekit.io/agents/integrations/avatar/) integration), the app renders the agent's video when available and falls back to an audio visualizer otherwise.
-
-## Token generation in production
-
-In a production environment, you will be responsible for developing a solution to [generate tokens for your users](https://docs.livekit.io/home/server/generating-tokens/) that integrates with your authentication system.
-
-You should replace the `SandboxTokenSource` in `lib/controllers/app_ctrl.dart` with an `EndpointTokenSource` or your own `TokenSourceFixed` / `TokenSourceConfigurable` implementation. You can also use `.cached()` to cache valid tokens and avoid unnecessary token requests.
-
-## Running on Simulator / Emulator
-
-To use this template with video (or screen sharing) input, you may need to run the app on a physical device depending on platform and simulator/emulator capabilities. Testing on Simulator/Emulator will still support voice and text modes.
-
-## Contributing
-
-This template is open source and we welcome contributions! Please open a PR or issue through GitHub, and don't forget to join us in the [LiveKit Community Slack](https://livekit.io/join-slack)!
+原 starter 为 MIT(`LICENSE`,LiveKit, Inc.)。
+WAU 改动部分沿用同一许可证。

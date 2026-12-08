@@ -53,5 +53,9 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>拍照发给 WAU 主机时需要访问照片库</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>保存拍下的照片</string>
 </dict>
 </plist>
