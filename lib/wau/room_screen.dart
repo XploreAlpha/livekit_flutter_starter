@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
 
+import 'aura_visualizer.dart';
 import 'session.dart';
 
 class RoomScreen extends StatefulWidget {
@@ -133,13 +134,24 @@ class _RoomScreenState extends State<RoomScreen> {
   }
 
   Widget _preview(ThemeData theme) {
+    // ⭐⭐ **官方光环**(LiveKit 官网那个流体极光环)
+    //   · 显示的是**主机(AI)发回来的声音** ⇒ 手机是遥控器,不是渲染端
+    //   · 摄像头关着的时候也能看到(那正是最常见的状态)
+    //   ⚠️ 远端音轨要等主机真的出声才有 ⇒ 拿不到就画静止的呼吸环
+    final remoteTrack = findRemoteAudioTrack(_s.room);
+
     if (!_s.camOn) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.videocam_off_outlined, size: 48, color: theme.colorScheme.outline),
-            const SizedBox(height: 12),
+            // ⭐ 光环
+            AuraVisualizer(
+              track: remoteTrack,
+              size: 200,
+              active: _s.state == WauSessionState.connected,
+            ),
+            const SizedBox(height: 16),
             Text('摄像头已关(语音是通的)', style: theme.textTheme.bodyMedium),
             const SizedBox(height: 4),
             Text('想给主机看画面就点下面的摄像头按钮', style: theme.textTheme.bodySmall),
@@ -151,18 +163,44 @@ class _RoomScreenState extends State<RoomScreen> {
     //   ⚠️ 2.15 里渲染组件叫 `VideoTrackRenderer`(老版的 `VideoView` 已没了)
     final track = _s.localVideoTrack;
     if (track == null) {
-      return const Center(child: CircularProgressIndicator());
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AuraVisualizer(
+              track: remoteTrack,
+              size: 200,
+              active: _s.state == WauSessionState.connected,
+            ),
+            const SizedBox(height: 16),
+            const CircularProgressIndicator(),
+          ],
+        ),
+      );
     }
     return Padding(
       padding: const EdgeInsets.all(16),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
-        child: lk.VideoTrackRenderer(
-          track,
-          fit: lk.VideoViewFit.cover,
-          // ⚠️ 前置摄像头要镜像(不然自拍是反的)
-          mirrorMode: lk.VideoViewMirrorMode.mirror,
-        ),
+      child: Column(
+        children: [
+          // ⭐ 光环(小一点,给摄像头画面让位)
+          AuraVisualizer(
+            track: remoteTrack,
+            size: 132,
+            active: _s.state == WauSessionState.connected,
+          ),
+          const SizedBox(height: 12),
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: lk.VideoTrackRenderer(
+                track,
+                fit: lk.VideoViewFit.cover,
+                // ⚠️ 前置摄像头要镜像(不然自拍是反的)
+                mirrorMode: lk.VideoViewMirrorMode.mirror,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
