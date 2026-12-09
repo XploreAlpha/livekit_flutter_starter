@@ -5,7 +5,14 @@ publish_to: 'none'
 version: 1.0.0+14
 
 environment:
-  sdk: ^3.5.1
+  # ⭐ 对齐官方 agent-starter-flutter 的 SDK floor(2026-12-09):
+  #   官方是 `sdk: ^3.10.0` + `flutter: ">=3.38.0"`,
+  #   而我们原来写的是 `sdk: ^3.5.1`(**没有任何 flutter 约束**)
+  #   ⇒ 声明的 floor 比**实际依赖**(livekit_client 2.15.0 要求 flutter ≥3.38)低得多
+  #   ⇒ 低版本 Flutter 能"声明通过"却在构建时炸。
+  # ⇒ 改成与官方一致,并补上 flutter 约束(>=3.38.0 是 livekit_client 的 floor)。
+  sdk: ^3.10.0
+  flutter: ">=3.38.0"
 
 dependencies:
   flutter:

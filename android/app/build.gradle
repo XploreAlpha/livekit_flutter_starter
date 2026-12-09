@@ -8,15 +8,18 @@ plugins {
 android {
     namespace = "com.livekit.example.VoiceAssistantFlutter"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = "28.2.13676358"
+    // ⭐ 跟随 Flutter SDK 的 ndk 版本(官方 agent-starter-flutter `9e757ec` 的做法)
+    //   ⇒ 硬编码版本在新 SDK 上会失配 ⇒ 跟随才是长期正确解
+    ndkVersion = flutter.ndkVersion
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        // ⚠️ **AGP 8.x 要求 Java 17**(硬编码 Java 8 在当前工具链下会失败)
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_1_8
+        jvmTarget = JavaVersion.VERSION_17
     }
 
     defaultConfig {

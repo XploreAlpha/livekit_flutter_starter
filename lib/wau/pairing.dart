@@ -121,13 +121,13 @@ class PairPayload {
   }
 
   Map<String, dynamic> toJson() => {
-        'sf': 'wau://pair',
-        'sn': sn,
-        'host': livekitUrl,
-        'pair': pairBase,
-        'room': room,
-        'code_required': codeRequired ? '1' : '',
-      };
+    'sf': 'wau://pair',
+    'sn': sn,
+    'host': livekitUrl,
+    'pair': pairBase,
+    'room': room,
+    'code_required': codeRequired ? '1' : '',
+  };
 
   String toJsonString() => jsonEncode(toJson());
 
@@ -157,11 +157,11 @@ class PairToken {
   });
 
   factory PairToken.fromJson(Map<String, dynamic> j) => PairToken(
-        url: (j['url'] ?? '').toString(),
-        token: (j['token'] ?? '').toString(),
-        identity: (j['identity'] ?? '').toString(),
-        room: (j['room'] ?? '').toString(),
-      );
+    url: (j['url'] ?? '').toString(),
+    token: (j['token'] ?? '').toString(),
+    identity: (j['identity'] ?? '').toString(),
+    room: (j['room'] ?? '').toString(),
+  );
 }
 
 /// 配对失败(带人话原因)。
@@ -190,8 +190,9 @@ class PairClient {
     http.Client? client,
   }) async {
     final httpClient = client ?? http.Client();
-    final base =
-        payload.pairBase.endsWith('/') ? payload.pairBase.substring(0, payload.pairBase.length - 1) : payload.pairBase;
+    final base = payload.pairBase.endsWith('/')
+        ? payload.pairBase.substring(0, payload.pairBase.length - 1)
+        : payload.pairBase;
     final uri = Uri.parse('$base/api/pair/token');
 
     http.Response resp;

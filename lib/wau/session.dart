@@ -163,34 +163,48 @@ class WauSession extends ChangeNotifier {
     }
     _cancels.clear();
 
-    _cancels.add(_room.events.on<lk.RoomConnectedEvent>((_) {
-      _setState(WauSessionState.connected);
-    }));
-    _cancels.add(_room.events.on<lk.RoomReconnectingEvent>((_) {
-      _setState(WauSessionState.reconnecting);
-    }));
-    _cancels.add(_room.events.on<lk.RoomResumingEvent>((_) {
-      _setState(WauSessionState.reconnecting);
-    }));
-    _cancels.add(_room.events.on<lk.RoomReconnectedEvent>((_) {
-      _setState(WauSessionState.connected);
-    }));
-    _cancels.add(_room.events.on<lk.RoomDisconnectedEvent>((e) {
-      _lastError = '与主机的连接断了(${e.reason})';
-      _setState(WauSessionState.failed);
-    }));
-    _cancels.add(_room.events.on<lk.ParticipantConnectedEvent>((e) {
-      final p = e.participant;
-      if (!remotes.any((r) => r.identity == p.identity)) {
-        remotes.add(p);
+    _cancels.add(
+      _room.events.on<lk.RoomConnectedEvent>((_) {
+        _setState(WauSessionState.connected);
+      }),
+    );
+    _cancels.add(
+      _room.events.on<lk.RoomReconnectingEvent>((_) {
+        _setState(WauSessionState.reconnecting);
+      }),
+    );
+    _cancels.add(
+      _room.events.on<lk.RoomResumingEvent>((_) {
+        _setState(WauSessionState.reconnecting);
+      }),
+    );
+    _cancels.add(
+      _room.events.on<lk.RoomReconnectedEvent>((_) {
+        _setState(WauSessionState.connected);
+      }),
+    );
+    _cancels.add(
+      _room.events.on<lk.RoomDisconnectedEvent>((e) {
+        _lastError = '与主机的连接断了(${e.reason})';
+        _setState(WauSessionState.failed);
+      }),
+    );
+    _cancels.add(
+      _room.events.on<lk.ParticipantConnectedEvent>((e) {
+        final p = e.participant;
+        if (!remotes.any((r) => r.identity == p.identity)) {
+          remotes.add(p);
+          notifyListeners();
+        }
+      }),
+    );
+    _cancels.add(
+      _room.events.on<lk.ParticipantDisconnectedEvent>((e) {
+        final p = e.participant;
+        remotes.removeWhere((r) => r.identity == p.identity);
         notifyListeners();
-      }
-    }));
-    _cancels.add(_room.events.on<lk.ParticipantDisconnectedEvent>((e) {
-      final p = e.participant;
-      remotes.removeWhere((r) => r.identity == p.identity);
-      notifyListeners();
-    }));
+      }),
+    );
   }
 
   void _setState(WauSessionState s) {
