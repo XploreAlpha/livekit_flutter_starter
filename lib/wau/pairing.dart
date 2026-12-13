@@ -178,6 +178,44 @@ class PairClient {
   /// 超时(秒)⇒ 内网,别太长。
   static const int timeoutSeconds = 15;
 
+  /// ⭐ **拉主机的配对信息**(2026-12-13 新增)。
+  ///
+  /// 🚨 **为什么需要它**:手输模式下用户只知道**配对服务地址**
+  ///   (如 `http://43.134.126.126:9110`),但进房要的是 **LiveKit 地址**
+  ///   (`ws://43.134.126.126:7880`)—— **两者不是一回事**。
+  ///   ⇒ 之前手输模式自己拼 payload,把 `host` 也填成配对地址
+  ///     ⇒ 进房时连的是 `http://...:9110` ⇒ 必然失败。
+  ///   ⇒ 正确做法:让主机**自己**报(`/api/pair/info`)⇒ 一份真源。
+  ///
+  /// [base] = 配对服务基址(可带或不带结尾 `/`)。
+  static Future<PairPayload> fetchInfo(
+    String base, {
+    http.Client? client,
+  }) async {
+    final httpClient = client ?? http.Client();
+    final root = base.endsWith('/') ? base.substring(0, base.length - 1) : base;
+    final uri = Uri.parse('$root/api/pair/info');
+
+    http.Response resp;
+    try {
+      resp = await httpClient.get(uri).timeout(const Duration(seconds: timeoutSeconds));
+    } catch (e) {
+      throw PairException('连不上主机($root):$e');
+    } finally {
+      if (client == null) httpClient.close();
+    }
+
+    if (resp.statusCode != 200) {
+      throw PairException('主机回的不是配对信息(HTTP ${resp.statusCode})');
+    }
+
+    final payload = PairPayload.tryParse(resp.body);
+    if (payload == null) {
+      throw PairException('主机回的不是 WAU 配对信息');
+    }
+    return payload;
+  }
+
   /// 换 token。
   ///
   /// [code] = 配对码(主机 `code_required` 时必填)。

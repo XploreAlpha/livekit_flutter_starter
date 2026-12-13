@@ -10,8 +10,11 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:wau_phone_app/wau/pairing.dart';
 
 /// ⭐ 真机实测的二维码载荷(2026-12-08,主机 wau-voice-agent 实跑)。
@@ -22,6 +25,21 @@ const String productionPayload = '''
   "host": "ws://100.125.198.80:7880",
   "pair": "http://100.125.198.80:9110",
   "room": "wau-host-dev-inamoto888-IMINI-Series",
+  "code_required": "1"
+}
+''';
+
+/// ⭐ 真机实测的二维码载荷(2026-12-13,**公网部署**的服务器 wau-voice-agent 实跑)。
+///
+/// 🚨 与上面的 mini host 载荷的差别:**host 与 pair 都是公网 IP**
+///    ⇒ 手机不用装 NetBird ⇒ **零安装**。
+const String serverPayload = '''
+{
+  "sf": "wau://pair",
+  "sn": "dev-server-sg-001",
+  "host": "ws://43.134.126.126:7880",
+  "pair": "http://43.134.126.126:9110",
+  "room": "wau-host-dev-server-sg-001",
   "code_required": "1"
 }
 ''';
@@ -129,6 +147,81 @@ void main() {
       expect(t.identity, 'phone-4ee2eb75dc3a1061');
       expect(t.room, 'wau-host-dev-inamoto888-IMINI-Series');
       expect(t.token, isNotEmpty);
+    });
+  });
+
+  group('服务器(公网)载荷', () {
+    test('解析公网部署的实测载荷', () {
+      final p = PairPayload.tryParse(serverPayload);
+      expect(p, isNotNull);
+      expect(p!.sn, 'dev-server-sg-001');
+      expect(p.livekitUrl, 'ws://43.134.126.126:7880');
+      expect(p.pairBase, 'http://43.134.126.126:9110');
+      expect(p.room, 'wau-host-dev-server-sg-001');
+      expect(p.codeRequired, isTrue);
+    });
+
+    test('公网载荷 ⇒ 校验通过(host/pair 不同)', () {
+      final p = PairPayload.tryParse(serverPayload)!;
+      expect(p.validate(), isNull);
+      expect(p.livekitUrl, isNot(p.pairBase));
+    });
+  });
+
+  group('PairClient.fetchInfo(手输模式用主机自报的)', () {
+    test('拉回主机自报的信息 ⇒ host 正确是 ws://', () async {
+      // 🚨 **回归钉子**(2026-12-13):
+      //   手输模式之前自己拼 payload,把 host 也填成用户输入的配对地址
+      //   ⇒ 拿 http:// 当 WebSocket 地址 ⇒ 必然连不上。
+      //   ⇒ 现在改成问主机要 ⇒ host 必须是 ws://…:7880。
+      late Uri hit;
+      final client = MockClient((req) async {
+        hit = req.url;
+        return http.Response(serverPayload, 200);
+      });
+
+      final p = await PairClient.fetchInfo(
+        'http://43.134.126.126:9110',
+        client: client,
+      );
+
+      expect(hit.path, '/api/pair/info');
+      expect(p.livekitUrl, 'ws://43.134.126.126:7880');
+      expect(p.pairBase, 'http://43.134.126.126:9110');
+    });
+
+    test('结尾带 / ⇒ 也拼对', () async {
+      late Uri hit;
+      final client = MockClient((req) async {
+        hit = req.url;
+        return http.Response(serverPayload, 200);
+      });
+      await PairClient.fetchInfo('http://43.134.126.126:9110/', client: client);
+      expect(hit.path, '/api/pair/info');
+    });
+
+    test('主机回的不是配对信息 ⇒ 报人话', () async {
+      final client = MockClient((_) async => http.Response('随便', 200));
+      expect(
+        () => PairClient.fetchInfo('http://h:9110', client: client),
+        throwsA(isA<PairException>()),
+      );
+    });
+
+    test('主机回 404 ⇒ 报出来', () async {
+      final client = MockClient((_) async => http.Response('nope', 404));
+      expect(
+        () => PairClient.fetchInfo('http://h:9110', client: client),
+        throwsA(isA<PairException>()),
+      );
+    });
+
+    test('连不上 ⇒ 报人话', () async {
+      final client = MockClient((_) async => throw const SocketException(' refused'));
+      expect(
+        () => PairClient.fetchInfo('http://h:9110', client: client),
+        throwsA(isA<PairException>()),
+      );
     });
   });
 }

@@ -11,12 +11,47 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
 
+      # ⭐ **固定 JDK 17**(2026-12-13 加)
+      #
+      # 🚨 **为什么必须固定**:GitHub runner 的默认 JDK 会漂移
+      #   (实测 2026-12-13:runner 用的是 **Java 25.0.5**)
+      #   ⇒ 而本项目的 Gradle wrapper 是 **8.14.3**
+      #   ⇒ Java 25 要 Gradle **9.1.0+** ⇒ 构建直接挂:
+      #     "The Java version used for the build is 25.0.5,
+      #      which is incompatible with Gradle 8.14.3"
+      #
+      # ⇒ 选「固定 JDK 17」而不是「升 Gradle 到 9.x」:
+      #   · JDK 17 是 Android Gradle Plugin 生态的长期基线
+      #   · 升 Gradle 大版本可能与 Flutter 的 Android 模板不兼容
+      #   ⇒ 风险面小得多。
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # ⭐⭐ **固定 Flutter 版本**(2026-12-13 加)
+      #
+      # 🚨 **为什么必须钉死**(这才是 CI 反复红的**根因**):
+      #   之前写的是 `channel: "stable"` ⇒ **浮动** ⇒ Flutter 一发布就炸。
+      #   实测两次连续踩坑:
+      #     ① Flutter 3.50.3 要求 Gradle **≥ 9.3.1**,
+      #        而本项目 wrapper 是 **8.14.3** ⇒
+      #        "Your project's Gradle version (8.14.3) is lower than
+      #         Flutter's minimum supported version of 9.3.1"
+      #     ② 同一次跑,runner 的默认 JDK 是 **25.0.5** ⇒ 也要 Gradle 9.1.0+
+      #
+      # ⇒ 钉到 **3.41.7** = **本机开发用的版本** ⇒ CI 与本地完全一致
+      #   ⇒ 升级 Flutter 是**显式动作**(改这一行),而不是「哪天 CI 突然红了」
+      #   ⇒ 这也符合项目纪律「文档/配置必须与实际跑的版本一致」。
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
+          flutter-version: "3.41.7"
           channel: "stable"
+          cache: true
 
       - name: Install dependencies
         run: flutter pub get
