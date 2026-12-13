@@ -101,25 +101,45 @@ class _PairScreenState extends State<PairScreen> {
     await _connect();
   }
 
-  /// 手输模式:直接填配对服务地址。
-  void _useManual() {
+  /// 手输模式:填**配对服务地址**,由**主机自己**报配对信息。
+  ///
+  /// 🚨 **2026-12-13 修的 bug**:
+  ///   之前这里自己拼 payload,把 `host`(LiveKit 地址)也填成用户输入的
+  ///   配对地址 ⇒ 两者都是 `http://host:9110`
+  ///   ⇒ 进房时拿 `http://` 当 WebSocket 地址 ⇒ **必然连不上**。
+  ///   ⇒ 正确做法:调 `/api/pair/info` 拿**主机自报**的(host=ws://…, pair=http://…)
+  ///   —— 一份真源,以后主机改地址也不用改 App。
+  Future<void> _useManual() async {
     final base = _controller.text.trim();
     if (base.isEmpty) {
       setState(() => _error = '填一下主机的配对地址');
       return;
     }
-    final payload = PairPayload.tryParse(
-      '{"sf":"wau://pair","sn":"手动输入","host":"$base",'
-      '"pair":"$base","room":"","code_required":"1"}',
-    );
-    if (payload == null) {
-      setState(() => _error = '地址不对');
-      return;
-    }
     setState(() {
-      _payload = payload;
+      _busy = true;
       _error = '';
     });
+    try {
+      final payload = await PairClient.fetchInfo(base);
+      if (!mounted) return;
+      setState(() {
+        _payload = payload;
+        _controller.text = payload.toJsonString();
+        _busy = false;
+      });
+    } on PairException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.message;
+        _busy = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = '连不上:$e';
+        _busy = false;
+      });
+    }
   }
 
   // ── 换 token + 进房 ────────────────────────────────────────
