@@ -193,16 +193,12 @@ class PairClient {
     http.Client? client,
   }) async {
     final httpClient = client ?? http.Client();
-    final root = base.endsWith('/')
-        ? base.substring(0, base.length - 1)
-        : base;
+    final root = base.endsWith('/') ? base.substring(0, base.length - 1) : base;
     final uri = Uri.parse('$root/api/pair/info');
 
     http.Response resp;
     try {
-      resp = await httpClient
-          .get(uri)
-          .timeout(const Duration(seconds: timeoutSeconds));
+      resp = await httpClient.get(uri).timeout(const Duration(seconds: timeoutSeconds));
     } catch (e) {
       throw PairException('连不上主机($root):$e');
     } finally {
