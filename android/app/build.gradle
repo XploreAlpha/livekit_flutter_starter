@@ -45,3 +45,125 @@ android {
 flutter {
     source = "../.."
 }
+
+// ─────────────────────────────────────────────────────────────
+// ⭐⭐ 修 livekit_ffi 的 native 库架构(2026-12-13)
+//
+// 🚨 **症状**:装到 ARM64 手机上直接崩:
+//     "liblivekit_ffi.so is for EM_X86_64 (62) instead of EM_AARCH64 (183)"
+//
+// 🚨 **根因**(实测追到 hook 源码):
+//   `livekit_ffi` 包的 **pub 发布时把「构建机架构」的 .so 一起打进包里了**
+//   (包根目录就有一个 liblivekit_ffi.so)。
+//   而它的 hook 是「**local 优先**」:
+//     final local = File.fromUri(input.packageRoot.resolve(libName));
+//     若 local 存在 ⇒ 直接用本地那份,**从不下载对应 target 的 prebuilt**
+//   ⇒ 在 x86_64 机器上构建 ⇒ 那个 so 是 x86_64 的
+//   ⇒ native_assets.json 里 android_arm64 的 asset 指向它
+//   ⇒ Flutter 原样拷进 lib/arm64-v8a/ ⇒ 手机加载失败
+//
+// ⇒ **修法**:构建前把 pub cache 里那份**换成对应架构的**
+//   (来源:tool/native/ 下的 arm64/armv7 版,来自 livekit/rust-sdks release)
+//
+// ⭐ **为什么放在 Gradle 里而不是写个脚本**:
+//   ⇒ `flutter pub get` 会把 pub cache **还原**成 x86_64 那份
+//   ⇒ 脚本方案每次构建都要记得手动跑 ⇒ 迟早忘
+//   ⇒ 挂在 preBuild 上 ⇒ **用户直接 flutter build apk 就是对的**
+//
+// ⚠️ **为什么不用 android/app/src/main/jniLibs/**:
+//   那会和 Flutter 生成的 build/native_assets/android/jniLibs/lib/ **同名冲突**
+//   ⇒ Gradle 报 "Duplicate resources" ⇒ 构建直接失败(实测踩到)。
+//
+// ⚠️ **为什么不用 livekit_ffi 的 hook 下载**:
+//   hook 存在,但被「local 优先」短路了 ⇒ 删掉包根目录那份才会触发下载
+//   ⇒ 而 pub cache 由 Flutter 管 ⇒ 不稳定 ⇒ 不如自己管。
+tasks.register("fixLivekitFfiArch") {
+    description = "把 pub cache 里的 livekit_ffi native 库换成 ARM64 版(否则 ARM 手机装上就崩)"
+    group = "build setup"
+    doLast {
+        def toolDir = file("$rootDir/../tool/native")
+        if (!toolDir.exists()) {
+            logger.warn("[livekit_ffi] tool/native/ 不存在 ⇒ 跳过架构修正")
+            return
+        }
+        // ⭐ **只支持 arm64**:native assets 机制**只有一个 so**
+        //   ⇒ Flutter 把它**原样拷进所有 ABI 目录** ⇒ 没法每个 ABI 放不同的
+        //   ⇒ 只能选**一种**架构 ⇒ 选 arm64(现代手机全是 arm64)。
+        //   ⇒ 其它 ABI 目录里那份由下一个 task 删掉(见 stripNonArm64LivekitFfi)。
+        def src = new File(toolDir, "liblivekit_ffi-arm64-v8a.so")
+        if (!src.exists()) {
+            logger.warn("[livekit_ffi] 缺 liblivekit_ffi-arm64-v8a.so ⇒ 跳过")
+            return
+        }
+        def pubCache = System.getProperty("user.home") + "/.pub-cache/hosted"
+        def patched = 0
+        ["pub.dev", "pub.flutter-io.cn"].each { host ->
+            def d = new File(pubCache + "/" + host)
+            if (!d.exists()) return
+            d.listFiles()?.each { f ->
+                if (!f.isDirectory() || !f.name.startsWith("livekit_ffi-")) return
+                def target = new File(f, "liblivekit_ffi.so")
+                if (!target.exists()) return
+                target.bytes = src.bytes
+                logger.lifecycle("[livekit_ffi] ${f.name} 的 so ⇒ arm64-v8a")
+                patched++
+            }
+        }
+        if (patched == 0) {
+            logger.lifecycle("[livekit_ffi] 未找到 pub cache 里的 livekit_ffi ⇒ 跳过")
+        }
+    }
+}
+
+// ⚠️ **删掉非 arm64 ABI 目录里那份 so**
+//
+//   native assets 把**同一个 so**拷进所有 ABI 目录
+//   ⇒ 放的是 arm64 的库时,armeabi-v7a / x86_64 目录里也是 arm64 的
+//   ⇒ 在那些 ABI 下 App 会 dlopen 失败(架构不符)。
+//   ⇒ 干脆删掉 ⇒ 那些 ABI 下**没有**这个 so ⇒ 至少不会「架构不符」地崩
+//     (而是明确的「找不到库」)。
+//
+//   ⭐ **现代手机都是 arm64** ⇒ 实际影响为零。
+tasks.register("stripNonArm64LivekitFfi") {
+    description = "删掉 native_assets 里非 arm64 ABI 的 liblivekit_ffi.so(只留 arm64)"
+    group = "build setup"
+    doLast {
+        def base = file("$rootDir/../build/native_assets/android/jniLibs/lib")
+        logger.lifecycle("[livekit_ffi] strip 检查: ${base} 存在=${base.exists()}")
+        if (!base.exists()) return
+        ["armeabi-v7a", "x86_64"].each { abi ->
+            def f = new File(base, abi + "/liblivekit_ffi.so")
+            if (f.exists() && f.delete()) {
+                logger.lifecycle("[livekit_ffi] 已删除 ${abi} 目录里的 so(只留 arm64)")
+            }
+        }
+        // ⚠️ **还要清 Gradle 的 intermediates 缓存**(2026-12-13 实测):
+        //   APK 里那两个目录的残留来自这里 ⇒ 只删 native_assets 不够
+        def merged = file("$rootDir/../build/app/intermediates/merged_native_libs")
+        if (merged.exists()) {
+            ["armeabi-v7a", "x86_64"].each { abi ->
+                def f = new File(merged, abi + "/liblivekit_ffi.so")
+                if (f.exists() && f.delete()) {
+                    logger.lifecycle("[livekit_ffi] 已清 intermediates 的 ${abi}")
+                }
+            }
+        }
+    }
+}
+
+// ⭐ 挂在 preBuild 之前 ⇒ 每次构建都自动修正
+tasks.matching { it.name == "preBuild" }.configureEach {
+    dependsOn("fixLivekitFfiArch")
+}
+
+// ⚠️ **strip 必须挂在「打包 jniLibs」之前**,不能在 preBuild
+//   ⇒ 因为 build/native_assets/ 是 Flutter 在 preBuild **之后**才生成的
+//   ⇒ 实测:挂在 preBuild 时目录还不存在 ⇒ 删了个寂寞。
+// ⚠️ **必须在 afterEvaluate 里挂**(2026-12-13 实测):
+//   `tasks.matching{}` 在配置阶段执行 ⇒ 那时 Android 插件**还没创建**
+//   mergeDebugJniLibFolders ⇒ 匹配不到 ⇒ 依赖没挂上 ⇒ task 从没跑过。
+afterEvaluate {
+    tasks.matching { it.name.contains("JniLibFolders") }.configureEach {
+        dependsOn("stripNonArm64LivekitFfi")
+    }
+}

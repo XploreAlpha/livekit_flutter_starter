@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'pairing.dart';
+import 'trace.dart';
 import 'room_screen.dart';
 import 'session.dart';
 import 'store.dart';
@@ -98,6 +99,20 @@ class _PairScreenState extends State<PairScreen> {
       _controller.text = payload.toJsonString();
       _error = '';
     });
+    await trace(payload.pairBase, 'scanned', 'sn=${payload.sn}');
+    // ⚠️⚠️ **有配对码时不能自动连**(2026-12-13 实测踩到):
+    //   主机要求配对码(`code_required=1`)⇒ 扫码那一刻用户**还没输码**
+    //   ⇒ 自动连必然 403「配对码不对」⇒ 用户以为坏了
+    //   (实测服务器日志:POST /api/pair/token → 403 两次)
+    //
+    //   ⇒ 有码 ⇒ **等用户输完码自己点「连接」**;
+    //   ⇒ 无码 ⇒ 自动连(一步到位)。
+    if (payload.codeRequired) {
+      setState(() {
+        _error = '请输入主机屏幕上的配对码,再点「连接」';
+      });
+      return;
+    }
     await _connect();
   }
 
@@ -156,18 +171,27 @@ class _PairScreenState extends State<PairScreen> {
 
     try {
       final code = _codeController.text.trim();
+      // ⭐⭐ **诊断打点**(2026-12-13)⇒ 崩在哪一步一眼可见
+      await trace(payload.pairBase, 'connect-begin', 'code=${code.isEmpty ? "空" : "有"}');
       final token = await PairClient.exchange(
         payload,
         code: payload.codeRequired ? code : null,
       );
+      await trace(payload.pairBase, 'token-ok', token.identity);
       // ⭐ 记住这台主机 + 配对码 ⇒ 下次打开直接进房
       await PairStore.save(payload, payload.codeRequired ? code : null);
+      await trace(payload.pairBase, 'saved-ok');
 
+      // ⚠️ **这一行是「首次调用 livekit native」的边界**
+      //   ⇒ 若 livekit_ffi 的 .so 架构不对,**在这里 dlopen 崩** ⇒ 整个 App 挂
+      await trace(payload.pairBase, 'before-livekit-connect');
       await widget.session.connect(token);
+      await trace(payload.pairBase, 'after-livekit-connect');
       if (!mounted) return;
       await Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => RoomScreen(session: widget.session)),
       );
+      await trace(payload.pairBase, 'room-screen-pushed');
     } on PairException catch (e) {
       if (!mounted) return;
       setState(() {
