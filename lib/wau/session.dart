@@ -72,6 +72,31 @@ class WauSession extends ChangeNotifier {
     return null;
   }
 
+  /// 本地音频轨(麦克风开着就有)⇒ 官方控制条里麦克风按钮旁的小音量条。
+  lk.LocalAudioTrack? get localAudioTrack {
+    for (final pub
+        in _room.localParticipant?.audioTrackPublications ?? const <lk.LocalTrackPublication<lk.LocalAudioTrack>>[]) {
+      final t = pub.track;
+      if (t != null) return t;
+    }
+    return null;
+  }
+
+  /// 远端参与者(主机那边的接线员)。
+  lk.RemoteParticipant? get remoteParticipant => remotes.isEmpty ? null : remotes.first;
+
+  /// 远端音频轨(主机发回来的声音)⇒ 中间那排动画显示的就是它。
+  lk.AudioTrack? get remoteAudioTrack {
+    final p = remoteParticipant;
+    if (p == null) return null;
+    for (final pub in p.trackPublications.values) {
+      if (pub.kind != lk.TrackType.AUDIO) continue;
+      final t = pub.track;
+      if (t != null) return t as lk.AudioTrack;
+    }
+    return null;
+  }
+
   /// 连上。
   ///
   /// [token] 是刚换到的短期 token。

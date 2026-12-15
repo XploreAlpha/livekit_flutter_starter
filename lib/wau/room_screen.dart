@@ -4,15 +4,25 @@
 ///   · 麦克风 ⇒ 语音(主机那边在听)
 ///   · 拍照   ⇒ 发一张照片给主机
 ///   · 摄像头 ⇒ 给主机看实时画面(默认关)
+///
+/// ⭐ **UI 跟官方 `agent-starter-flutter` 对齐**(2026-12-15):
+///   · 中间的动画 = 官方的**条形波**(`livekit_components` 的
+///     `AudioVisualizerWidget`,本仓移植在 `audio_visualizer.dart`)
+///     ⇒ 不再是那个在手机上渲染成黑方块的「光环」shader;
+///   · 底部 = 官方的**玻璃条**(`FloatingGlassView` / `FloatingGlassButton`,
+///     SF Symbols 图标);
+///   · 状态提示 = 官方的 `AgentStatusIndicator` 样式(控制条正上方)。
 library;
 
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_sficon/flutter_sficon.dart' as sf;
 import 'package:image_picker/image_picker.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
 
-import 'aura_visualizer.dart';
+import 'audio_visualizer.dart';
+import 'floating_glass.dart';
 import 'session.dart';
 
 class RoomScreen extends StatefulWidget {
@@ -69,26 +79,10 @@ class _RoomScreenState extends State<RoomScreen> {
       builder: (context, _) {
         return Scaffold(
           backgroundColor: theme.colorScheme.surface,
-          appBar: AppBar(
-            title: const Text('WAU 主机'),
-            actions: [
-              IconButton(
-                tooltip: '断开',
-                icon: const Icon(Icons.logout),
-                onPressed: () async {
-                  await _s.disconnect();
-                  if (context.mounted) {
-                    Navigator.of(context).popUntil((r) => r.isFirst);
-                  }
-                },
-              ),
-            ],
-          ),
-          body: Column(
+          body: Stack(
             children: [
-              _statusBar(theme),
-              Expanded(child: _preview(theme)),
-              _controlBar(theme),
+              Positioned.fill(child: _body(theme)),
+              Positioned(left: 0, right: 0, bottom: 0, child: _bottom(theme)),
             ],
           ),
         );
@@ -96,61 +90,14 @@ class _RoomScreenState extends State<RoomScreen> {
     );
   }
 
-  Widget _statusBar(ThemeData theme) {
-    final label = switch (_s.state) {
-      WauSessionState.idle => '未连接',
-      WauSessionState.connected => '已连接',
-      WauSessionState.reconnecting => '重连中…',
-      WauSessionState.failed => '已断开',
-    };
-    final color = switch (_s.state) {
-      WauSessionState.connected => Colors.green,
-      WauSessionState.reconnecting => Colors.orange,
-      WauSessionState.failed => theme.colorScheme.error,
-      WauSessionState.idle => theme.colorScheme.outline,
-    };
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      color: theme.colorScheme.surfaceContainerHighest,
-      child: Row(
-        children: [
-          Icon(Icons.circle, size: 12, color: color),
-          const SizedBox(width: 8),
-          Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
-          const Spacer(),
-          if (_s.roomName.isNotEmpty)
-            Flexible(
-              child: Text(
-                _s.roomName,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall,
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _preview(ThemeData theme) {
-    // ⭐⭐ **官方光环**(LiveKit 官网那个流体极光环)
-    //   · 显示的是**主机(AI)发回来的声音** ⇒ 手机是遥控器,不是渲染端
-    //   · 摄像头关着的时候也能看到(那正是最常见的状态)
-    //   ⚠️ 远端音轨要等主机真的出声才有 ⇒ 拿不到就画静止的呼吸环
-    final remoteTrack = findRemoteAudioTrack(_s.room);
-
+  // ── 主区域 ────────────────────────────────────────────────
+  Widget _body(ThemeData theme) {
     if (!_s.camOn) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // ⭐ 光环
-            AuraVisualizer(
-              track: remoteTrack,
-              size: 200,
-              active: _s.state == WauSessionState.connected,
-            ),
+            _agentWave(theme, height: 140),
             const SizedBox(height: 16),
             Text('摄像头已关(语音是通的)', style: theme.textTheme.bodyMedium),
             const SizedBox(height: 4),
@@ -159,19 +106,15 @@ class _RoomScreenState extends State<RoomScreen> {
         ),
       );
     }
-    // ⭐ 本地画面预览
-    //   ⚠️ 2.15 里渲染组件叫 `VideoTrackRenderer`(老版的 `VideoView` 已没了)
+
+    // 摄像头开着:本地画面预览 + 上面一个小号的波形。
     final track = _s.localVideoTrack;
     if (track == null) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            AuraVisualizer(
-              track: remoteTrack,
-              size: 200,
-              active: _s.state == WauSessionState.connected,
-            ),
+            _agentWave(theme, height: 140),
             const SizedBox(height: 16),
             const CircularProgressIndicator(),
           ],
@@ -179,15 +122,10 @@ class _RoomScreenState extends State<RoomScreen> {
       );
     }
     return Padding(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
       child: Column(
         children: [
-          // ⭐ 光环(小一点,给摄像头画面让位)
-          AuraVisualizer(
-            track: remoteTrack,
-            size: 132,
-            active: _s.state == WauSessionState.connected,
-          ),
+          _agentWave(theme, height: 88),
           const SizedBox(height: 12),
           Expanded(
             child: ClipRRect(
@@ -205,32 +143,54 @@ class _RoomScreenState extends State<RoomScreen> {
     );
   }
 
-  Widget _controlBar(ThemeData theme) {
+  /// ⭐ **官方同款条形波**:显示**主机(AI)发回来的声音**。
+  ///
+  /// · 官方 `agent_screen.dart` 的 `AgentTrackView` 在 agent 没有视频轨时
+  ///   就是这么画的 ⇒ 我们的主机也没视频轨 ⇒ 一致。
+  /// · 官方左右留 50 的边距、条数 5、间距 5。
+  Widget _agentWave(ThemeData theme, {required double height}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 50),
+      alignment: Alignment.center,
+      child: SizedBox(
+        height: height,
+        child: WauAudioVisualizer(
+          audioTrack: _s.remoteAudioTrack,
+          participant: _s.remoteParticipant,
+          options: WauVisualizerOptions(
+            barCount: 5,
+            spacing: 5,
+            color: theme.colorScheme.primary,
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ── 底部:状态 + 玻璃控制条(官方样式)────────────────────
+  Widget _bottom(ThemeData theme) {
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            _circleButton(
-              icon: _s.micOn ? Icons.mic : Icons.mic_off,
-              label: _s.micOn ? '麦克风开' : '麦克风关',
-              active: _s.micOn,
-              onTap: _s.toggleMic,
-            ),
-            _circleButton(
-              icon: _s.camOn ? Icons.videocam : Icons.videocam_off,
-              label: _s.camOn ? '摄像头开' : '摄像头关',
-              active: _s.camOn,
-              onTap: _s.toggleCamera,
-            ),
-            _circleButton(
-              icon: Icons.photo_camera_outlined,
-              label: '拍照',
-              active: true,
-              busy: _sending,
-              onTap: _takePhoto,
+            _statusLine(theme),
+            const SizedBox(height: 8),
+            FloatingGlassView(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+                child: Row(
+                  spacing: 5,
+                  children: [
+                    Expanded(child: _micButton(theme)),
+                    Expanded(child: _camButton(theme)),
+                    Expanded(child: _photoButton(theme)),
+                    Expanded(child: _hangupButton(theme)),
+                  ],
+                ),
+              ),
             ),
           ],
         ),
@@ -238,38 +198,88 @@ class _RoomScreenState extends State<RoomScreen> {
     );
   }
 
-  Widget _circleButton({
-    required IconData icon,
-    required String label,
-    required bool active,
-    required Future<void> Function() onTap,
-    bool busy = false,
-  }) {
-    final theme = Theme.of(context);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+  /// 官方 `AgentStatusIndicator` 的样式:小图标 + 一行字。
+  Widget _statusLine(ThemeData theme) {
+    final (icon, label, color) = switch (_s.state) {
+      WauSessionState.connected => (Icons.mic, '主机已连接', Colors.green),
+      WauSessionState.reconnecting => (Icons.sync, '重连中…', Colors.orange),
+      WauSessionState.failed => (Icons.error_outline, '与主机的连接断了', theme.colorScheme.error),
+      WauSessionState.idle => (Icons.circle_outlined, '未连接', theme.colorScheme.outline),
+    };
+
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        InkWell(
-          onTap: busy ? null : () => onTap(),
-          customBorder: const CircleBorder(),
-          child: Container(
-            width: 60,
-            height: 60,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: active ? theme.colorScheme.primaryContainer : theme.colorScheme.surfaceContainerHighest,
-            ),
-            child: busy
-                ? const Padding(
-                    padding: EdgeInsets.all(20),
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Icon(icon, size: 26),
+        Icon(icon, size: 16, color: color),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            label,
+            style: TextStyle(color: color, fontWeight: FontWeight.w500),
+            overflow: TextOverflow.ellipsis,
           ),
         ),
-        const SizedBox(height: 6),
-        Text(label, style: theme.textTheme.bodySmall),
+        if (_s.roomName.isNotEmpty) ...[
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              _s.roomName,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+            ),
+          ),
+        ],
       ],
+    );
+  }
+
+  /// 麦克风(官方在图标右边塞了一个**本地**音量条)。
+  Widget _micButton(ThemeData theme) {
+    return FloatingGlassButton(
+      sfIcon: _s.micOn ? sf.SFIcons.sf_microphone_fill : sf.SFIcons.sf_microphone_slash_fill,
+      subWidget: _s.micOn
+          ? SizedBox(
+              width: 15,
+              height: 15,
+              child: WauAudioVisualizer(
+                audioTrack: _s.localAudioTrack,
+                participant: _s.room.localParticipant,
+                options: const WauVisualizerOptions(barCount: 5, spacing: 1),
+              ),
+            )
+          : null,
+      onTap: () => _s.toggleMic(),
+    );
+  }
+
+  /// 摄像头(给主机看实时画面)。
+  Widget _camButton(ThemeData theme) {
+    return FloatingGlassButton(
+      sfIcon: _s.camOn ? sf.SFIcons.sf_video_fill : sf.SFIcons.sf_video_slash_fill,
+      isActive: _s.camOn,
+      onTap: () => _s.toggleCamera(),
+    );
+  }
+
+  /// 拍照(发一张照片给主机)。
+  Widget _photoButton(ThemeData theme) {
+    return FloatingGlassButton(
+      sfIcon: sf.SFIcons.sf_camera_circle_fill,
+      onTap: _sending ? null : () => _takePhoto(),
+    );
+  }
+
+  /// 挂断(官方那个红色电话按钮的位置)。
+  Widget _hangupButton(ThemeData theme) {
+    return FloatingGlassButton(
+      sfIcon: sf.SFIcons.sf_phone_down_fill,
+      // 官方用的 `LKColorPaletteLight().fgModerate`(#F7B752 琥珀色)
+      iconColor: const Color(0xFFF7B752),
+      onTap: () async {
+        await _s.disconnect();
+        if (!mounted) return;
+        Navigator.of(context).popUntil((r) => r.isFirst);
+      },
     );
   }
 }
