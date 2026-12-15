@@ -62,6 +62,14 @@ void main() {
       find.descendant(of: find.byType(WauAudioVisualizer), matching: find.byType(CustomPaint)),
       findsNothing,
     );
+    // 每根条都得真的有尺寸(别渲染成 0×0 的"空气")
+    for (final bar in find.byType(AnimatedContainer).evaluate()) {
+      final size = tester.getSize(find.byWidget(bar.widget));
+      expect(size.width, greaterThan(0));
+      expect(size.height, greaterThan(0));
+    }
+    // 别有布局溢出之类的异常
+    expect(tester.takeException(), isNull);
   });
 
   test('pubspec.yaml 不再声明 shaders(黑方块的根因已移除)', () {
