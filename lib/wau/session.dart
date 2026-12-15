@@ -39,7 +39,10 @@ class WauSession extends ChangeNotifier {
   /// ⭐ 拍照走 data message 的 topic。
   static const String photoTopic = 'wau-photo';
 
-  final lk.Room _room = lk.Room();
+  /// ⚠️ **懒建**:只有真的进房时才建 `lk.Room`
+  ///   (Room 会拉起 livekit_ffi 的原生库 ⇒ 单元测试里建不出来
+  ///    ⇒ UI 测试不连房也能跑)
+  lk.Room? _room;
 
   /// 事件监听的取消函数(断开时收掉)。
   final List<lk.CancelListenFunc> _cancels = [];
@@ -54,18 +57,75 @@ class WauSession extends ChangeNotifier {
   /// 远端参与者(主机那边的接线员)。
   final List<lk.RemoteParticipant> remotes = [];
 
+  // ── 文字对话(官方同款)────────────────────────────────────────
+  //
+  // ⭐ **消息通道和官方一模一样**,只是没用 `livekit_components`:
+  //   · 发:`TextMessageSender` → topic `lk.chat`
+  //     ⇒ **Python 框架默认就收这个 topic**(`RoomOptions.text_input` 默认开)
+  //       ⇒ 默认回调 `sess.interrupt() + sess.generate_reply(user_input=text)`
+  //       ⇒ 文字会照样走 WAU 决策链 + TTS 播报(实测源码:
+  //         livekit/agents/voice/room_io/types.py:55)
+  //   · 收:`TranscriptionStreamReceiver` → topic `lk.transcription`
+  //     ⇒ 主机(AI)的回答 + 你说话的转写,都会变成消息。
+  final List<lk.ReceivedMessage> messages = [];
+
+  lk.TextMessageSender? _textSender;
+  lk.TranscriptionStreamReceiver? _transcriptionReceiver;
+  StreamSubscription<lk.ReceivedMessage>? _msgSubUser;
+  StreamSubscription<lk.ReceivedMessage>? _msgSubAgent;
+
+  /// 发一条文字给主机(官方 `session.sendText` 的等价物)。
+  Future<void> sendText(String text) async {
+    final t = text.trim();
+    if (t.isEmpty) return;
+    final sender = _textSender;
+    if (sender == null) {
+      throw StateError('还没进房,发不出去');
+    }
+    await sender.sendText(t);
+  }
+
+  void _startChat() {
+    _stopChat();
+    final sender = lk.TextMessageSender(room: _room!);
+    final receiver = lk.TranscriptionStreamReceiver(room: _room!);
+    _textSender = sender;
+    _transcriptionReceiver = receiver;
+    // 发送端自带"本地回显"(用户消息立刻出现在气泡里)
+    _msgSubUser = sender.messages().listen(_onMessage);
+    _msgSubAgent = receiver.messages().listen(_onMessage);
+  }
+
+  void _stopChat() {
+    unawaited(_msgSubUser?.cancel());
+    unawaited(_msgSubAgent?.cancel());
+    _msgSubUser = null;
+    _msgSubAgent = null;
+    unawaited(_transcriptionReceiver?.dispose());
+    _transcriptionReceiver = null;
+    _textSender = null;
+    messages.clear();
+  }
+
+  /// 收到一条消息(用户输入 / 用户转写 / 主机回答)。
+  void _onMessage(lk.ReceivedMessage m) {
+    if (mergeWauMessage(messages, m)) {
+      notifyListeners();
+    }
+  }
+
   WauSessionState get state => _state;
   String get lastError => _lastError;
   bool get micOn => _micOn;
   bool get camOn => _camOn;
   String get roomName => _roomName;
   String get identity => _identity;
-  lk.Room get room => _room;
+  lk.Room? get room => _room;
 
   /// 本地视频轨(摄像头开了才有)。
   lk.LocalVideoTrack? get localVideoTrack {
     for (final pub
-        in _room.localParticipant?.videoTrackPublications ?? const <lk.LocalTrackPublication<lk.LocalVideoTrack>>[]) {
+        in _room?.localParticipant?.videoTrackPublications ?? const <lk.LocalTrackPublication<lk.LocalVideoTrack>>[]) {
       final t = pub.track;
       if (t != null) return t;
     }
@@ -75,7 +135,7 @@ class WauSession extends ChangeNotifier {
   /// 本地音频轨(麦克风开着就有)⇒ 官方控制条里麦克风按钮旁的小音量条。
   lk.LocalAudioTrack? get localAudioTrack {
     for (final pub
-        in _room.localParticipant?.audioTrackPublications ?? const <lk.LocalTrackPublication<lk.LocalAudioTrack>>[]) {
+        in _room?.localParticipant?.audioTrackPublications ?? const <lk.LocalTrackPublication<lk.LocalAudioTrack>>[]) {
       final t = pub.track;
       if (t != null) return t;
     }
@@ -103,19 +163,24 @@ class WauSession extends ChangeNotifier {
   Future<void> connect(PairToken token) async {
     _lastError = '';
     _setState(WauSessionState.idle);
+    final room = lk.Room();
+    _room = room;
     _listen();
 
     try {
       // ⭐ 自建 SFU 用 ws://;LiveKit Cloud 用 wss:// ⇒ 用主机给的原值
-      await _room.connect(token.url, token.token);
-      _roomName = _room.name ?? '';
+      await room.connect(token.url, token.token);
+      _roomName = room.name ?? '';
       _identity = token.identity;
 
       // 🚨 **麦克风默认开**(这是语音遥控器)⇒ 摄像头默认关(省电 + 隐私)
-      await _room.localParticipant?.setMicrophoneEnabled(true);
-      await _room.localParticipant?.setCameraEnabled(false);
+      await room.localParticipant?.setMicrophoneEnabled(true);
+      await room.localParticipant?.setCameraEnabled(false);
       _micOn = true;
       _camOn = false;
+
+      // ⭐ **文字通道**(topic lk.chat / lk.transcription)跟着房间一起开
+      _startChat();
 
       _setState(WauSessionState.connected);
     } catch (e) {
@@ -131,8 +196,9 @@ class WauSession extends ChangeNotifier {
       await cancel();
     }
     _cancels.clear();
+    _stopChat();
     try {
-      await _room.disconnect();
+      await _room?.disconnect();
     } catch (_) {
       // 已经在断了 ⇒ 无所谓
     }
@@ -144,7 +210,7 @@ class WauSession extends ChangeNotifier {
   Future<void> toggleMic() async {
     final want = !_micOn;
     try {
-      await _room.localParticipant?.setMicrophoneEnabled(want);
+      await _room?.localParticipant?.setMicrophoneEnabled(want);
       _micOn = want;
     } catch (e) {
       _lastError = '麦克风切换失败:$e';
@@ -156,7 +222,7 @@ class WauSession extends ChangeNotifier {
   Future<void> toggleCamera() async {
     final want = !_camOn;
     try {
-      await _room.localParticipant?.setCameraEnabled(want);
+      await _room?.localParticipant?.setCameraEnabled(want);
       _camOn = want;
     } catch (e) {
       _lastError = '摄像头切换失败:$e';
@@ -172,7 +238,7 @@ class WauSession extends ChangeNotifier {
     if (_state != WauSessionState.connected) {
       throw StateError('没连上房间,发不出去');
     }
-    final participant = _room.localParticipant;
+    final participant = _room?.localParticipant;
     if (participant == null) throw StateError('本地 participant 没了');
     await participant.publishData(
       jpeg,
@@ -189,33 +255,33 @@ class WauSession extends ChangeNotifier {
     _cancels.clear();
 
     _cancels.add(
-      _room.events.on<lk.RoomConnectedEvent>((_) {
+      _room!.events.on<lk.RoomConnectedEvent>((_) {
         _setState(WauSessionState.connected);
       }),
     );
     _cancels.add(
-      _room.events.on<lk.RoomReconnectingEvent>((_) {
+      _room!.events.on<lk.RoomReconnectingEvent>((_) {
         _setState(WauSessionState.reconnecting);
       }),
     );
     _cancels.add(
-      _room.events.on<lk.RoomResumingEvent>((_) {
+      _room!.events.on<lk.RoomResumingEvent>((_) {
         _setState(WauSessionState.reconnecting);
       }),
     );
     _cancels.add(
-      _room.events.on<lk.RoomReconnectedEvent>((_) {
+      _room!.events.on<lk.RoomReconnectedEvent>((_) {
         _setState(WauSessionState.connected);
       }),
     );
     _cancels.add(
-      _room.events.on<lk.RoomDisconnectedEvent>((e) {
+      _room!.events.on<lk.RoomDisconnectedEvent>((e) {
         _lastError = '与主机的连接断了(${e.reason})';
         _setState(WauSessionState.failed);
       }),
     );
     _cancels.add(
-      _room.events.on<lk.ParticipantConnectedEvent>((e) {
+      _room!.events.on<lk.ParticipantConnectedEvent>((e) {
         final p = e.participant;
         if (!remotes.any((r) => r.identity == p.identity)) {
           remotes.add(p);
@@ -224,7 +290,7 @@ class WauSession extends ChangeNotifier {
       }),
     );
     _cancels.add(
-      _room.events.on<lk.ParticipantDisconnectedEvent>((e) {
+      _room!.events.on<lk.ParticipantDisconnectedEvent>((e) {
         final p = e.participant;
         remotes.removeWhere((r) => r.identity == p.identity);
         notifyListeners();
@@ -237,4 +303,32 @@ class WauSession extends ChangeNotifier {
     _state = s;
     notifyListeners();
   }
+}
+
+/// 消息的唯一键:「身份 + 段 id」。
+///
+/// ⭐ **为什么还要加身份**:转写的段 id(`lk.segment_id`)在**用户和主机之间会撞**
+///   (两边都可能叫 "1")⇒ 只按 id 会把主机的话覆盖成用户的话。
+String wauMessageKey(lk.ReceivedMessage m) {
+  final content = m.content;
+  final isUser = content is lk.UserInput || content is lk.UserTranscript;
+  return '${isUser ? 'u' : 'a'}:${m.id}';
+}
+
+/// 把一条消息并进列表。
+///
+/// ⚠️ **转写是分片来的**(同一段会连发好几条,内容越来越长)
+///   ⇒ 同键就**替换**(气泡长大),不是追加(不然会刷屏)。
+///
+/// 返回值:有没有真的并进去(空文本不算)。
+bool mergeWauMessage(List<lk.ReceivedMessage> messages, lk.ReceivedMessage m) {
+  if (m.content.text.trim().isEmpty) return false;
+  final key = wauMessageKey(m);
+  final idx = messages.indexWhere((x) => wauMessageKey(x) == key);
+  if (idx >= 0) {
+    messages[idx] = m;
+  } else {
+    messages.add(m);
+  }
+  return true;
 }
