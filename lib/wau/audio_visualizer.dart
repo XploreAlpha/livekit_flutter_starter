@@ -25,6 +25,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:math' show max;
 
 import 'package:flutter/material.dart';
@@ -112,9 +113,31 @@ class WauAudioVisualizer extends StatefulWidget {
     this.audioTrack,
     this.participant,
     this.options = const WauVisualizerOptions(),
+    this.onEnergy,
+    this.level = 0,
+    this.isSpeaking = false,
   });
 
   final lk.AudioTrack? audioTrack;
+
+  /// ⭐ **音频能量回调**(0..1)⇒ 用来**自证**"到底有没有声音流进来"。
+  ///
+  /// 🚨 **为什么需要**:2026-12-16 服务器明明合成了音频,手机却没声音
+  ///   ⇒ 光看服务器日志分不清「没订阅到」还是「订阅了但是静音的」
+  ///   ⇒ 这个回调能把**手机上真实流过的能量**报上去。
+  final ValueChanged<double>? onEnergy;
+
+  /// ⭐⭐⭐ **服务器侧音量**(0..1)⇒ **原生 visualizer 不可用时的兜底**。
+  ///
+  /// 🚨 **为什么需要**(2026-12-16 实测):`livekit_client 2.15` 在 Android 上
+  ///   用的是 **livekit_ffi 引擎** ⇒ 远端音轨**不是** flutter_webrtc 的 track
+  ///   ⇒ `Native.startVisualizer` 报 "track not found" ⇒ 永远收不到样本
+  ///   ⇒ 条形波不动。
+  /// ⇒ 用**服务器算好的说话人音量**合成 ⇒ 不依赖原生插件,各平台一致。
+  final double level;
+
+  /// 主机是不是正在说话(⇒ 用官方 "active" 态:实心条)。
+  final bool isSpeaking;
 
   /// 音轨的归属者(用来判断是不是 agent、agent 在干嘛)。
   final lk.Participant? participant;
@@ -213,6 +236,12 @@ class _WauAudioVisualizerState extends State<WauAudioVisualizer> with SingleTick
           setState(() {
             _samples = vals.isEmpty ? List.filled(widget.options.barCount, 0.0) : vals;
           });
+          // ⭐ **自证**:把这一帧的能量报出去(只在"有声音"时喊,免得刷屏)
+          final cb = widget.onEnergy;
+          if (cb != null && vals.isNotEmpty) {
+            final energy = vals.reduce((a, b) => a > b ? a : b);
+            if (energy > 0.02) cb(energy);
+          }
         });
         await _visualizer?.start();
       } catch (e) {
@@ -264,7 +293,7 @@ class _WauAudioVisualizerState extends State<WauAudioVisualizer> with SingleTick
       //   (agent 早就在说话、我们后接上的监听)
       //   ⇒ **只要音频样本已经有能量**,就按 active 走
       //   ⇒ 否则会出现"明明在出声、动画却不动/不动声色"。
-      if (_samples.any((s) => s > 0.02)) {
+      if (_samples.any((s) => s > 0.02) || widget.level > 0.02 || widget.isSpeaking) {
         return WauVisualizerState.active;
       }
       return WauVisualizerState.listening;
@@ -272,25 +301,43 @@ class _WauAudioVisualizerState extends State<WauAudioVisualizer> with SingleTick
     return WauVisualizerState.active;
   }
 
+  /// ⭐ **有效样本**:原生频谱有能量就用原生(桌面/web);
+  ///   没有(Android)⇒ 用**服务器音量**合成一条像频谱的波形。
+  List<double> _effectiveSamples() {
+    if (_samples.any((v) => v > 0.02)) return _samples;
+    if (widget.level <= 0.01) {
+      return List.filled(widget.options.barCount, 0.0);
+    }
+    final t = (_controller.lastElapsedDuration?.inMicroseconds ?? 0) / 1e6;
+    final n = widget.options.barCount;
+    return List.generate(n, (i) {
+      // 一个"驻波 + 起伏"的形状 ⇒ 看起来像频谱,且随音量长大
+      final phase = t * 6.0 + i * 0.9;
+      final shape = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(phase));
+      return (widget.level * shape).clamp(0.0, 1.0);
+    });
+  }
+
   List<_BarsViewItem> _buildItems(WauVisualizerState state) {
     final baseColor = _computeColor(context);
-    final centerIndex = (_samples.length / 2).floor();
+    final samples = _effectiveSamples();
+    final centerIndex = (samples.length / 2).floor();
     switch (state) {
       case WauVisualizerState.thinking:
-        final activeIndex = (_pulseAnimation.value * (_samples.length - 1)).round();
+        final activeIndex = (_pulseAnimation.value * (samples.length - 1)).round();
         return List.generate(
-          _samples.length,
-          (i) => _BarsViewItem(value: _samples[i], color: _thinkingColor(i, activeIndex)),
+          samples.length,
+          (i) => _BarsViewItem(value: samples[i], color: _thinkingColor(i, activeIndex)),
         );
       case WauVisualizerState.listening:
         return List.generate(
-          _samples.length,
-          (i) => _BarsViewItem(value: _samples[i], color: _listeningColor(i, centerIndex)),
+          samples.length,
+          (i) => _BarsViewItem(value: samples[i], color: _listeningColor(i, centerIndex)),
         );
       case WauVisualizerState.active:
         return List.generate(
-          _samples.length,
-          (i) => _BarsViewItem(value: _samples[i], color: baseColor),
+          samples.length,
+          (i) => _BarsViewItem(value: samples[i], color: baseColor),
         );
     }
   }

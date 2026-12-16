@@ -12,8 +12,13 @@ import 'package:flutter/material.dart';
 
 import 'wau/pair_screen.dart';
 import 'wau/session.dart';
+import 'wau/trace.dart';
 
 void main() {
+  // ⭐ **崩溃捕获必须一开始就装上**(2026-12-16):
+  //   现象:扫码后黑屏,服务器只看得到 `stage=scanned` ⇒ 崩在哪看不见
+  //   ⇒ 现在 build 期的异常也会上报(还顺手渲染成人话提示,不是黑屏)
+  installCrashReporter();
   runApp(const WauPhoneApp());
 }
 

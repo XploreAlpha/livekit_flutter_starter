@@ -18,6 +18,7 @@ import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
 
 import 'pairing.dart';
+import 'trace.dart';
 
 /// 会话状态。
 enum WauSessionState {
@@ -74,6 +75,12 @@ class WauSession extends ChangeNotifier {
   StreamSubscription<lk.ReceivedMessage>? _msgSubUser;
   StreamSubscription<lk.ReceivedMessage>? _msgSubAgent;
 
+  /// 打点用的配对服务基址。
+  String _traceBase() => _pairBase;
+
+  /// 配对服务基址(诊断打点用)。
+  String get pairBase => _pairBase;
+
   /// 发一条文字给主机(官方 `session.sendText` 的等价物)。
   Future<void> sendText(String text) async {
     final t = text.trim();
@@ -112,6 +119,45 @@ class WauSession extends ChangeNotifier {
     if (mergeWauMessage(messages, m)) {
       notifyListeners();
     }
+  }
+
+  /// 打点用的配对服务基址(进房时带进来 ⇒ 空时打点会被静默丢弃)。
+  String _pairBase = '';
+
+  /// ⭐⭐⭐ **服务器侧音量**(0..1):主机(远端)/本地各一份。
+  ///
+  /// 🚨 **为什么不用原生 visualizer**(2026-12-16 实测):
+  ///   `livekit_client 2.15` 在 Android 上的引擎是 **livekit_ffi**
+  ///   ⇒ 远端音轨**不是** flutter_webrtc 的 track
+  ///   ⇒ `Native.startVisualizer` 报 **"track not found"**
+  ///   ⇒ 条形波永远收不到样本 ⇒ **动画不动**。
+  ///
+  /// ⇒ 改用**服务器算好的说话人音量**(`Participant.audioLevel`,0..1)
+  ///   ⇒ 不依赖任何原生插件 ⇒ Android/iOS/桌面一致。
+  // ignore: prefer_final_fields —— 在事件回调里会重新赋值
+  double _remoteLevel = 0;
+  // ignore: prefer_final_fields —— 在事件回调里会重新赋值
+  double _localLevel = 0;
+
+  /// 主机(远端)当前的音量(0..1)⇒ 条形波用它。
+  double get remoteAudioLevel => _remoteLevel;
+
+  /// 本地(麦克风)当前的音量(0..1)⇒ 麦克风按钮旁的小条用它。
+  double get localAudioLevel => _localLevel;
+
+  /// 在说话人列表里找远端/本地参与者。
+  lk.Participant? _speakersParticipant(
+    List<lk.Participant> speakers, {
+    bool local = false,
+  }) {
+    for (final p in speakers) {
+      if (local) {
+        if (p.identity == _room?.localParticipant?.identity) return p;
+      } else {
+        if (p.identity == remoteParticipant?.identity) return p;
+      }
+    }
+    return null;
   }
 
   WauSessionState get state => _state;
@@ -160,7 +206,8 @@ class WauSession extends ChangeNotifier {
   /// 连上。
   ///
   /// [token] 是刚换到的短期 token。
-  Future<void> connect(PairToken token) async {
+  Future<void> connect(PairToken token, {String pairBase = ''}) async {
+    _pairBase = pairBase;
     _lastError = '';
     _setState(WauSessionState.idle);
     final room = lk.Room();
@@ -224,6 +271,8 @@ class WauSession extends ChangeNotifier {
     try {
       await _room?.localParticipant?.setMicrophoneEnabled(want);
       _micOn = want;
+      // ⭐ **打点**:服务器侧能看到 mic muted ⇒ 手机端自证"是我关的/还是被系统关的"
+      unawaited(trace(_traceBase(), want ? 'mic-on' : 'mic-off', 'by-user'));
     } catch (e) {
       _lastError = '麦克风切换失败:$e';
     }
@@ -296,9 +345,31 @@ class WauSession extends ChangeNotifier {
     //   ⇒ 只靠 `ParticipantConnectedEvent` 拿不到音轨对象
     //   ⇒ 必须在 `TrackSubscribedEvent` 时通知 UI 重建
     //   (条形波就是靠这个才接上主机的音频样本)
+    // ⭐⭐⭐ **服务器侧音量**(2026-12-16):原生 visualizer 在 Android 上起不来
+    //   (livekit_client 2.15 的 Android 引擎是 livekit_ffi ⇒ 没有 flutter_webrtc 的 track
+    //    ⇒ `Native.startVisualizer` 报 "track not found" ⇒ 条形波永远没样本 ⇒ 动画不动)
+    // ⇒ 改用**服务器算好的说话人音量**(`Participant.audioLevel`,0..1)
+    //   ⇒ 与官方观感一致,且不依赖任何原生插件。
+    _cancels.add(
+      _room!.events.on<lk.ActiveSpeakersChangedEvent>((e) {
+        _remoteLevel = _speakersParticipant(e.speakers)?.audioLevel ?? 0;
+        _localLevel = _speakersParticipant(e.speakers, local: true)?.audioLevel ?? 0;
+        notifyListeners();
+      }),
+    );
+
     _cancels.add(
       _room!.events.on<lk.TrackSubscribedEvent>((e) {
         if (e.track.kind == lk.TrackType.AUDIO) {
+          // ⭐ **自证打点**(2026-12-16):服务器明明合成了音频,手机却没声音
+          //   ⇒ 到底有没有**订阅到**主机的音轨?这里直接告诉服务器。
+          unawaited(
+            trace(
+              _traceBase(),
+              'audio-subscribed',
+              'from=${e.participant.identity} sid=${e.track.sid}',
+            ),
+          );
           notifyListeners();
         }
       }),
