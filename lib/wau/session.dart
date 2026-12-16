@@ -182,6 +182,18 @@ class WauSession extends ChangeNotifier {
       // ⭐ **文字通道**(topic lk.chat / lk.transcription)跟着房间一起开
       _startChat();
 
+      // 🚨🚨🚨 **先把「已经在房间里的人」灌进来**(2026-12-16 真机踩到)
+      //
+      // ⚠️ **接线员是常驻参与者**:它可能**比手机早进房**几小时
+      //    ⇒ 手机进房时它**不会**再触发 `ParticipantConnectedEvent`
+      //    ⇒ 只靠事件的话 `remotes` 永远是空的
+      //    ⇒ 后果:**中间那条形波拿不到主机音轨**(不动) + 状态判断失灵
+      // ⇒ 进房后立刻从 `room.remoteParticipants` 把存量参与者补上。
+      remotes
+        ..clear()
+        ..addAll(room.remoteParticipants.values);
+      debugPrint('[wau] 进房后补齐远端参与者:${remotes.map((p) => p.identity).join(",")}');
+
       _setState(WauSessionState.connected);
     } catch (e) {
       _lastError = '进房失败:$e';
@@ -280,6 +292,25 @@ class WauSession extends ChangeNotifier {
         _setState(WauSessionState.failed);
       }),
     );
+    // 🚨 **远端音轨是「订阅之后」才有的**
+    //   ⇒ 只靠 `ParticipantConnectedEvent` 拿不到音轨对象
+    //   ⇒ 必须在 `TrackSubscribedEvent` 时通知 UI 重建
+    //   (条形波就是靠这个才接上主机的音频样本)
+    _cancels.add(
+      _room!.events.on<lk.TrackSubscribedEvent>((e) {
+        if (e.track.kind == lk.TrackType.AUDIO) {
+          notifyListeners();
+        }
+      }),
+    );
+    _cancels.add(
+      _room!.events.on<lk.TrackUnsubscribedEvent>((e) {
+        if (e.track.kind == lk.TrackType.AUDIO) {
+          notifyListeners();
+        }
+      }),
+    );
+
     _cancels.add(
       _room!.events.on<lk.ParticipantConnectedEvent>((e) {
         final p = e.participant;
