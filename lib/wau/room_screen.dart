@@ -20,6 +20,7 @@
 /// ⚠️ **前置页(扫码配对)不动** ⇒ 这套主题只套在本页。
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -32,6 +33,7 @@ import 'color_palette.dart';
 import 'floating_glass.dart';
 import 'message_bar.dart';
 import 'session.dart';
+import 'trace.dart';
 import 'theme.dart';
 
 /// 官方 `AgentScreenState` 的等价物。
@@ -165,6 +167,15 @@ class _RoomScreenState extends State<RoomScreen> {
     } finally {
       if (mounted) setState(() => _sending = false);
     }
+  }
+
+  /// ⭐ **音频能量自证**:第一次收到有能量的帧 ⇒ 往服务器报一声。
+  bool _energyReported = false;
+
+  void _reportEnergy(double energy) {
+    if (_energyReported) return;
+    _energyReported = true;
+    unawaited(trace(_s.pairBase, 'audio-energy', 'e=${energy.toStringAsFixed(3)}'));
   }
 
   void _toast(String msg) {
@@ -404,6 +415,11 @@ class _RoomScreenState extends State<RoomScreen> {
             spacing: 5,
             color: theme.colorScheme.primary,
           ),
+          // ⭐ **自证打点**:手机上真有声音流进来时才报一次
+          onEnergy: _reportEnergy,
+          // ⭐⭐⭐ **服务器侧音量兜底**(Android 上原生 visualizer 起不来)
+          level: _s.remoteAudioLevel,
+          isSpeaking: _s.remoteAudioLevel > 0.02,
         ),
       ),
     );
@@ -524,6 +540,9 @@ class _RoomScreenState extends State<RoomScreen> {
                 audioTrack: _s.localAudioTrack,
                 participant: _s.room?.localParticipant,
                 options: const WauVisualizerOptions(barCount: 5, spacing: 1),
+                // ⭐ 本地音量也用服务器侧的值(Android 上一致)
+                level: _s.localAudioLevel,
+                isSpeaking: _s.localAudioLevel > 0.02,
               ),
             )
           : null,

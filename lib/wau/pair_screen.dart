@@ -192,7 +192,8 @@ class _PairScreenState extends State<PairScreen> {
       // ⚠️ **这一行是「首次调用 livekit native」的边界**
       //   ⇒ 若 livekit_ffi 的 .so 架构不对,**在这里 dlopen 崩** ⇒ 整个 App 挂
       await trace(payload.pairBase, 'before-livekit-connect');
-      await widget.session.connect(token);
+      // ⭐ 把配对服务基址带进 session ⇒ 断线/音轨等诊断打点知道往哪报
+      await widget.session.connect(token, pairBase: payload.pairBase);
       await trace(payload.pairBase, 'after-livekit-connect');
       if (!mounted) return;
       await Navigator.of(context).pushReplacement(
