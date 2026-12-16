@@ -18,7 +18,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 /// 打点超时(秒)⇒ 绝不能拖慢主流程。
@@ -54,17 +54,60 @@ Future<void> trace(String pairBase, String stage, [String detail = '']) async {
   }
 }
 
+/// ⭐ **当前配对服务基址**(全局)。
+///
+/// ⚠️ **为什么要有**:崩溃捕获要**先知道往哪报**
+///   ⇒ 而"扫码前"我们并不知道 pair 地址 ⇒ 用**上次记住的**那个(SharedPreferences)
+///   ⇒ 扫到码后再更新成当前的。
+String? _currentPairBase;
+
+/// 记下当前配对服务基址(供崩溃捕获用)。
+void setTracePairBase(String? base) {
+  final b = (base ?? '').trim();
+  _currentPairBase = b.isEmpty ? null : b;
+}
+
 /// 全局崩溃捕获 ⇒ 把错误也打上去(Dart 层错误;native SIGSEGV 抓不到)。
-void installCrashReporter(String pairBase) {
+///
+/// ⚠️ **2026-12-16 修**:以前这个函数**定义了但从来没被调用**
+///   ⇒ 服务器只看得到 `stage=scanned` ⇒ 后面崩在哪**完全看不见**
+///   ⇒ 现在 main() 一启动就装上。
+void installCrashReporter([String? pairBase]) {
+  if (pairBase != null) setTracePairBase(pairBase);
+
   final previous = FlutterError.onError;
   FlutterError.onError = (details) {
     unawaited(
       trace(
-        pairBase,
+        _currentPairBase ?? '',
         'flutter-error',
-        '${details.exceptionAsString()} @ ${details.library ?? '?'} ${details.stack?.toString().split('\n').take(3).join(' | ') ?? ''}',
+        "${details.exceptionAsString()} @ ${details.library ?? '?'} ${details.stack?.toString().split('\n').take(6).join(' | ')}",
       ),
     );
     previous?.call(details);
+  };
+
+  // ⭐⭐ **build 期的异常**(release 模式下就是**一片黑**)也能抓!
+  //   ⇒ Flutter 用 `ErrorWidget.builder` 渲染 build 错误
+  //   ⇒ 我们在这里把它**上报** + 渲染成**看得懂的**提示(而不是黑屏)
+  ErrorWidget.builder = (details) {
+    unawaited(
+      trace(
+        _currentPairBase ?? '',
+        'build-error',
+        "${details.exceptionAsString()} @ ${details.library ?? '?'} ${details.stack?.toString().split('\n').take(6).join(' | ')}",
+      ),
+    );
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Container(
+        color: const Color(0xFF7A1010),
+        padding: const EdgeInsets.all(16),
+        child: Text(
+          '界面出错了(已上报):\n${details.exceptionAsString()}',
+          style: const TextStyle(color: Color(0xFFFFFFFF), fontSize: 12),
+        ),
+      ),
+    );
   };
 }

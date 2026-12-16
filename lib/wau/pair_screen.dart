@@ -55,6 +55,7 @@ class _PairScreenState extends State<PairScreen> {
     if (payload == null) return;
     final code = await PairStore.loadCode();
     if (!mounted) return;
+    setTracePairBase(payload.pairBase);
     setState(() {
       _payload = payload;
       _controller.text = payload.toJsonString();
@@ -99,6 +100,8 @@ class _PairScreenState extends State<PairScreen> {
       _controller.text = payload.toJsonString();
       _error = '';
     });
+    // ⭐ **记下 pair base**(崩溃捕获要往哪报)
+    setTracePairBase(payload.pairBase);
     await trace(payload.pairBase, 'scanned', 'sn=${payload.sn}');
     // ⚠️⚠️ **有配对码时不能自动连**(2026-12-13 实测踩到):
     //   主机要求配对码(`code_required=1`)⇒ 扫码那一刻用户**还没输码**
@@ -108,9 +111,13 @@ class _PairScreenState extends State<PairScreen> {
     //   ⇒ 有码 ⇒ **等用户输完码自己点「连接」**;
     //   ⇒ 无码 ⇒ 自动连(一步到位)。
     if (payload.codeRequired) {
+      // ⭐ **逐步打点**(2026-12-16):之前只知道「扫完就黑」,
+      //   不知道死在 setState / build / 还是 native ⇒ 一步步标出来
+      await trace(payload.pairBase, 'scanned-code-required');
       setState(() {
         _error = '请输入主机屏幕上的配对码,再点「连接」';
       });
+      await trace(payload.pairBase, 'scanned-code-shown');
       return;
     }
     await _connect();
