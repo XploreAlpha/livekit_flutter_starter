@@ -260,6 +260,13 @@ class _WauAudioVisualizerState extends State<WauAudioVisualizer> with SingleTick
     if (p == null ||
         (p.kind == lk.ParticipantKind.AGENT &&
             (_agentState == lk.AgentState.initializing || _agentState == lk.AgentState.listening))) {
+      // ⚠️ **官方就是 listening**(淡淡的呼吸)⇒ 但那条"属性事件"可能错过
+      //   (agent 早就在说话、我们后接上的监听)
+      //   ⇒ **只要音频样本已经有能量**,就按 active 走
+      //   ⇒ 否则会出现"明明在出声、动画却不动/不动声色"。
+      if (_samples.any((s) => s > 0.02)) {
+        return WauVisualizerState.active;
+      }
       return WauVisualizerState.listening;
     }
     return WauVisualizerState.active;
