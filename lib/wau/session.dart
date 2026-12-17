@@ -13,6 +13,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
@@ -69,6 +70,16 @@ class WauSession extends ChangeNotifier {
   //   · 收:`TranscriptionStreamReceiver` → topic `lk.transcription`
   //     ⇒ 主机(AI)的回答 + 你说话的转写,都会变成消息。
   final List<lk.ReceivedMessage> messages = [];
+
+  /// ⭐⭐ **完整结果**(2026-12-17 呈现通道)
+  ///
+  /// ⚠️ **为什么单独一份**:框架的转写通道(`lk.transcription`)现在只承载
+  ///   **口播句**(对话)⇒ 完整结果走**我们自己的 data message**
+  ///   (topic `wau-answer`)⇒ ⇒ 耳朵听对话、眼睛看全文,两条通道不打架。
+  final List<WauAnswer> answers = [];
+
+  /// 手机侧接收完整结果的 topic(与接线员 present.py 保持一致)。
+  static const String answerTopic = 'wau-answer';
 
   lk.TextMessageSender? _textSender;
   lk.TranscriptionStreamReceiver? _transcriptionReceiver;
@@ -358,6 +369,26 @@ class WauSession extends ChangeNotifier {
       }),
     );
 
+    // ⭐⭐ **呈现通道:收完整结果**(2026-12-17)
+    _cancels.add(
+      _room!.events.on<lk.DataReceivedEvent>((e) {
+        if (e.topic != answerTopic) return;
+        try {
+          final obj = jsonDecode(utf8.decode(e.data));
+          final text = (obj is Map ? obj['text'] : null)?.toString() ?? '';
+          if (text.trim().isEmpty) return;
+          final agent = (obj is Map ? obj['agent'] : null)?.toString() ?? '';
+          answers.insert(
+            0,
+            WauAnswer(text: text.trim(), agent: agent, at: DateTime.now()),
+          );
+          notifyListeners();
+        } catch (err) {
+          debugPrint('[wau] 完整结果解析失败:$err');
+        }
+      }),
+    );
+
     _cancels.add(
       _room!.events.on<lk.TrackSubscribedEvent>((e) {
         if (e.track.kind == lk.TrackType.AUDIO) {
@@ -433,4 +464,18 @@ bool mergeWauMessage(List<lk.ReceivedMessage> messages, lk.ReceivedMessage m) {
     messages.add(m);
   }
   return true;
+}
+
+/// ⭐ **一条完整结果**(2026-12-17 呈现通道)。
+class WauAnswer {
+  const WauAnswer({required this.text, this.agent = '', required this.at});
+
+  /// 完整正文(已剔除内部段落)。
+  final String text;
+
+  /// 谁干的(执行方 agent 名)。
+  final String agent;
+
+  /// 到达时间。
+  final DateTime at;
 }
