@@ -172,6 +172,9 @@ class _RoomScreenState extends State<RoomScreen> {
   /// ⭐ **音频能量自证**:第一次收到有能量的帧 ⇒ 往服务器报一声。
   bool _energyReported = false;
 
+  /// 「完整结果」卡片是否展开。
+  bool _answerExpanded = false;
+
   void _reportEnergy(double energy) {
     if (_energyReported) return;
     _energyReported = true;
@@ -261,6 +264,9 @@ class _RoomScreenState extends State<RoomScreen> {
           Text('语音模式 · 摄像头已关(语音是通的)', style: theme.textTheme.bodyMedium),
           const SizedBox(height: 4),
           Text('想给主机看画面就点下面的摄像头按钮', style: theme.textTheme.bodySmall),
+          const SizedBox(height: 12),
+          // ⭐⭐ **完整结果卡片**(呈现通道):耳朵听口播,这里能翻出全文
+          _answerCard(context),
         ],
       ),
     );
@@ -323,15 +329,23 @@ class _RoomScreenState extends State<RoomScreen> {
       );
     }
 
+    // ⭐⭐ **两类内容按时间混排**(2026-12-17):
+    //   · 对话句(框架的转写通道)⇒ 浅色小气泡
+    //   · 完整结果(我们自己的 data message)⇒ 正文卡
+    final items = <_ChatItem>[
+      for (final m in messages) _ChatItem.at(m.timestamp, dialogue: m),
+      for (final a in _s.answers) _ChatItem.at(a.at, answer: a),
+    ]..sort((a, b) => a.at.compareTo(b.at));
+
     return ListView.builder(
       controller: _scrollCtrl,
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-      itemCount: messages.length,
+      itemCount: items.length,
       itemBuilder: (context, index) {
-        final m = messages[index];
+        final it = items[index];
         return Padding(
           padding: const EdgeInsets.only(bottom: 12),
-          child: _MessageBubble(message: m),
+          child: it.dialogue != null ? _MessageBubble(message: it.dialogue!) : _AnswerBubble(answer: it.answer!),
         );
       },
     );
@@ -396,6 +410,72 @@ class _RoomScreenState extends State<RoomScreen> {
           padding: const EdgeInsets.all(6),
           child: sf.SFIcon(icon, color: Colors.white, fontSize: 16),
         ),
+      ),
+    );
+  }
+
+  /// ⭐⭐ **完整结果卡片**(2026-12-17 呈现通道)
+  ///
+  /// ⭐ **为什么是卡片不是气泡**:语音模式下官方版式没有聊天区
+  ///   ⇒ 手机是遥控器、**HUD 才是主屏** ⇒ 手机上给一个可展开的入口就够。
+  Widget _answerCard(BuildContext context) {
+    final theme = Theme.of(context);
+    final answers = _s.answers;
+    if (answers.isEmpty) return const SizedBox.shrink();
+    final latest = answers.first;
+    final flat = latest.text.replaceAll('\n', ' ');
+
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 420),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.25)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.article_outlined, size: 16),
+              const SizedBox(width: 6),
+              Text(
+                '完整结果${latest.agent.isEmpty ? "" : " · ${latest.agent}"}',
+                style: theme.textTheme.labelMedium,
+              ),
+              const Spacer(),
+              if (answers.length > 1) Text('共 ${answers.length} 条', style: theme.textTheme.bodySmall),
+            ],
+          ),
+          const SizedBox(height: 6),
+          // ⭐ 展开/收起:默认收起(全文主要在 HUD 上看)
+          if (_answerExpanded)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 220),
+              child: SingleChildScrollView(
+                child: Text(latest.text, style: theme.textTheme.bodySmall),
+              ),
+            )
+          else
+            Text(
+              flat.length > 60 ? '${flat.substring(0, 60)}…' : flat,
+              style: theme.textTheme.bodySmall,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          const SizedBox(height: 4),
+          TextButton(
+            onPressed: () => setState(() => _answerExpanded = !_answerExpanded),
+            style: TextButton.styleFrom(
+              padding: EdgeInsets.zero,
+              minimumSize: const Size(0, 28),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(_answerExpanded ? '收起' : '展开全文'),
+          ),
+        ],
       ),
     );
   }
@@ -629,6 +709,97 @@ class _MessageBubble extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             child: Text(text, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: foreground)),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// ⭐⭐ **聊天列表里的一项**(2026-12-17 呈现通道)
+///
+/// ⇒ 两种内容**按时间混排**:
+///   · [dialogue] 对话句(框架的转写通道)⇒ 浅色小气泡
+///   · [answer] 完整结果(我们自己的 data message)⇒ 正文卡
+class _ChatItem {
+  _ChatItem.at(this.at, {this.dialogue, this.answer});
+
+  final DateTime at;
+  final lk.ReceivedMessage? dialogue;
+  final WauAnswer? answer;
+}
+
+/// ⭐ **完整结果气泡**(手机上可展开的正文卡)。
+class _AnswerBubble extends StatefulWidget {
+  const _AnswerBubble({required this.answer});
+
+  final WauAnswer answer;
+
+  @override
+  State<_AnswerBubble> createState() => _AnswerBubbleState();
+}
+
+class _AnswerBubbleState extends State<_AnswerBubble> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final text = widget.answer.text;
+
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.9),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest,
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(18),
+              topRight: Radius.circular(18),
+              bottomRight: Radius.circular(18),
+              bottomLeft: Radius.circular(4),
+            ),
+            border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.25)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.article_outlined, size: 14, color: theme.colorScheme.outline),
+                    const SizedBox(width: 6),
+                    Text(
+                      widget.answer.agent.isEmpty ? '完整结果' : '完整结果 · ${widget.answer.agent}',
+                      style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                if (_open)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 260),
+                    child: SingleChildScrollView(child: Text(text)),
+                  )
+                else
+                  Text(text, maxLines: 3, overflow: TextOverflow.ellipsis),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: () => setState(() => _open = !_open),
+                    style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size(0, 28),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: Text(_open ? '收起' : '展开全文'),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
