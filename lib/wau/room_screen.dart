@@ -118,16 +118,18 @@ class _RoomScreenState extends State<RoomScreen> {
     if (toText) {
       // ⭐ **文字模式自动静音麦克风**
       //   (不然环境噪音会被 STT 当成一轮,插话回答)
+      //   ⚠️ **2026-12-18 的教训**:用户以为还在语音模式 ⇒ 说了半天没反应
+      //   ⇒ ① 打点标明是「文字模式关的」② 界面上**明说**麦克风是静音的
       if (_s.micOn) {
         _mutedByTextMode = true;
-        await _s.toggleMic();
+        await _s.toggleMic(reason: 'by-text-mode');
       }
       _msgFocus.requestFocus();
     } else {
       // 切回语音模式 ⇒ 把麦克风还回去
       if (_mutedByTextMode) {
         _mutedByTextMode = false;
-        await _s.toggleMic();
+        await _s.toggleMic(reason: 'by-voice-mode');
       }
       _msgFocus.unfocus();
     }
@@ -321,7 +323,7 @@ class _RoomScreenState extends State<RoomScreen> {
             const SizedBox(height: 6),
             Text(
               '打字问主机,它会像平时一样回答。',
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.outline),
               textAlign: TextAlign.center,
             ),
           ],
@@ -515,6 +517,28 @@ class _RoomScreenState extends State<RoomScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             _statusLine(context),
+            // ⭐ **文字模式的明确提示**(2026-12-18):麦克风是静音的 ⇒ 别白说
+            //    (theme 从 context 取 ⇒ 这个方法没有 theme 变量)
+            if (_screenState == WauAgentScreenState.transcription && !_s.micOn)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.mic_off, size: 13, color: Theme.of(context).colorScheme.outline),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        '文字模式 · 麦克风已静音(要说话请先点麦克风图标)',
+                        style: Theme.of(
+                          context,
+                        ).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.outline),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             const SizedBox(height: 8),
             FloatingGlassView(
               child: Padding(
@@ -565,7 +589,7 @@ class _RoomScreenState extends State<RoomScreen> {
             child: Text(
               _s.roomName,
               overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.outline),
             ),
           ),
         ],

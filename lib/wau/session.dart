@@ -277,13 +277,19 @@ class WauSession extends ChangeNotifier {
   }
 
   /// 麦克风开关。
-  Future<void> toggleMic() async {
+  ///
+  /// [reason] ⭐ **谁关的**(2026-12-18 加):
+  ///   · `by-user` —— 用户点的按钮
+  ///   · `by-text-mode` —— **切到文字模式时自动静音**(见 room_screen)
+  ///   ⇒ 之前两者都记成 `by-user` ⇒ 日志里分不清 ⇒ 曾经误判过一次
+  ///     ("说了半天没回复" 其实是**麦克风被文字模式自动关了**)
+  Future<void> toggleMic({String reason = 'by-user'}) async {
     final want = !_micOn;
     try {
       await _room?.localParticipant?.setMicrophoneEnabled(want);
       _micOn = want;
-      // ⭐ **打点**:服务器侧能看到 mic muted ⇒ 手机端自证"是我关的/还是被系统关的"
-      unawaited(trace(_traceBase(), want ? 'mic-on' : 'mic-off', 'by-user'));
+      // ⭐ **打点**:服务器侧能看到 mic muted ⇒ 手机端自证"是谁关的"
+      unawaited(trace(_traceBase(), want ? 'mic-on' : 'mic-off', reason));
     } catch (e) {
       _lastError = '麦克风切换失败:$e';
     }
