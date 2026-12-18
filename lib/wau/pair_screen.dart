@@ -71,6 +71,7 @@ class _PairScreenState extends State<PairScreen> {
       _busy = true;
       _error = '';
     });
+    _ScannerPageState.setPairBase(_payload?.pairBase ?? '');
     final raw = await Navigator.of(context).push<String>(
       MaterialPageRoute(
         builder: (_) => const _ScannerPage(),
@@ -329,9 +330,16 @@ class _ScannerPage extends StatefulWidget {
 class _ScannerPageState extends State<_ScannerPage> {
   final MobileScannerController _scannerController = MobileScannerController();
 
+  /// 打点用的配对服务基址(全局;扫码页拿不到 payload ⇒ 用全局那份)。
+  static String _pairBase = '';
+
+  @visibleForTesting
+  static void setPairBase(String base) => _pairBase = base;
+
   @override
   void dispose() {
     unawaited(_scannerController.dispose());
+    unawaited(trace(_pairBase, 'scanner-disposed'));
     super.dispose();
   }
 
@@ -343,12 +351,28 @@ class _ScannerPageState extends State<_ScannerPage> {
         children: [
           MobileScanner(
             controller: _scannerController,
-            onDetect: (capture) {
+            onDetect: (capture) async {
               // ⭐ 扫到第一个有内容的码就返回
               for (final barcode in capture.barcodes) {
                 final raw = barcode.rawValue;
                 if (raw != null && raw.trim().isNotEmpty) {
-                  Navigator.of(context).pop(raw);
+                  // 🚨🚨🚨 **必须先停相机再 pop**(2026-12-18 实测)
+                  //
+                  // **现象**:扫完码 ⇒ **整个 App 变黑屏**(码输入框其实已经渲染好了,
+                  //   背景里的 `scanned-code-required` 打点能证明)⇒ 用户只看到一片黑。
+                  //
+                  // **判断**:相机预览的纹理在 route pop 后**没被释放**
+                  //   ⇒ Android 上 GPU/纹理状态坏掉 ⇒ 整个 Flutter 视图变黑
+                  //   ⇒ ⭐ 与"昨天能出声那次没扫码"完全吻合(⇒ 扫码必黑、不扫不黑)
+                  //
+                  // ⇒ **先 `stop()` 停相机(释放纹理),再 pop**
+                  try {
+                    await _scannerController.stop();
+                    unawaited(trace(_pairBase, 'scanner-stopped'));
+                  } catch (e) {
+                    unawaited(trace(_pairBase, 'scanner-stop-failed', '$e'));
+                  }
+                  if (mounted) Navigator.of(context).pop(raw);
                   return;
                 }
               }
