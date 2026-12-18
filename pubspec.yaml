@@ -2,7 +2,7 @@ name: wau_phone_app
 description: "WAU AI Agent 主机的手机端 —— 扫码配对 → 进房间 → 语音 + 拍照"
 publish_to: 'none'
 
-version: 1.0.0+24
+version: 1.0.0+25
 
 environment:
   # ⭐ 对齐官方 agent-starter-flutter 的 SDK floor(2026-12-09):

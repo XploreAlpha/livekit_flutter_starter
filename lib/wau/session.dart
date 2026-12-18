@@ -81,6 +81,14 @@ class WauSession extends ChangeNotifier {
   /// 手机侧接收完整结果的 topic(与接线员 present.py 保持一致)。
   static const String answerTopic = 'wau-answer';
 
+  /// ⭐⭐⭐ **"我在说话"广播的 topic**(2026-12-18)
+  ///
+  /// 🚨 **为什么不用别的数据源**:
+  ///   ① 原生 `createVisualizer` ⇒ Android 上 `MissingPluginException`(无原生实现)
+  ///   ② 服务器说话人音量 ⇒ 协议 2 下服务器**不发** `SpeakersChanged`(实测 0 次)
+  /// ⇒ 只能由**接线员自己广播**(它最清楚自己在不在合成音频)
+  static const String voiceTopic = 'wau-voice';
+
   lk.TextMessageSender? _textSender;
   lk.TranscriptionStreamReceiver? _transcriptionReceiver;
   StreamSubscription<lk.ReceivedMessage>? _msgSubUser;
@@ -143,7 +151,10 @@ class WauSession extends ChangeNotifier {
   ///   ⇒ `Native.startVisualizer` 报 **"track not found"**
   ///   ⇒ 条形波永远收不到样本 ⇒ **动画不动**。
   ///
-  /// ⇒ 改用**服务器算好的说话人音量**(`Participant.audioLevel`,0..1)
+  /// ⇒ 改用**音量驱动**(0..1),来源按优先级:
+  ///   ① ⭐ **接线员广播**(topic `wau-voice`)⇒ **一定通**(实测服务器在协议 2
+  ///      下**不发** `SpeakersChanged`,原生可视化在 Android 上也没实现)
+  ///   ② 服务器算好的说话人音量(`Participant.audioLevel`)⇒ 万一哪天协议支持了
   ///   ⇒ 不依赖任何原生插件 ⇒ Android/iOS/桌面一致。
   // ignore: prefer_final_fields —— 在事件回调里会重新赋值
   double _remoteLevel = 0;
@@ -369,15 +380,30 @@ class WauSession extends ChangeNotifier {
     //   ⇒ 与官方观感一致,且不依赖任何原生插件。
     _cancels.add(
       _room!.events.on<lk.ActiveSpeakersChangedEvent>((e) {
-        _remoteLevel = _speakersParticipant(e.speakers)?.audioLevel ?? 0;
+        // ⭐ 优先用接线员广播的值;没有才用服务器算的音量
+        _remoteLevel = _remoteLevel > 0 ? _remoteLevel : (_speakersParticipant(e.speakers)?.audioLevel ?? 0);
         _localLevel = _speakersParticipant(e.speakers, local: true)?.audioLevel ?? 0;
         notifyListeners();
       }),
     );
 
-    // ⭐⭐ **呈现通道:收完整结果**(2026-12-17)
+    // ⭐⭐ **呈现通道:收完整结果 + 收"我在说话"广播**(2026-12-17/18)
     _cancels.add(
       _room!.events.on<lk.DataReceivedEvent>((e) {
+        if (e.topic == voiceTopic) {
+          // ⭐ 接线员说"我在合成音频了" ⇒ 条形波立刻动
+          try {
+            final obj = jsonDecode(utf8.decode(e.data));
+            if (obj is Map) {
+              final lv = (obj['level'] as num?)?.toDouble() ?? 0;
+              _remoteLevel = lv.clamp(0.0, 1.0);
+              notifyListeners();
+            }
+          } catch (err) {
+            debugPrint('[wau] 说话状态解析失败:$err');
+          }
+          return;
+        }
         if (e.topic != answerTopic) return;
         try {
           final obj = jsonDecode(utf8.decode(e.data));
