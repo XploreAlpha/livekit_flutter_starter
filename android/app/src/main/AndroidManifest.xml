@@ -31,6 +31,20 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+
+        <!-- 🚨🚨🚨 **关掉 Impeller,退回 Skia**(2026-12-18 实测踩到)
+             · 现象:**扫完码 ⇒ 界面停留一秒 ⇒ 整屏黑**(而表单其实已经渲染好了:
+               服务器打点 `scanned-code-required` 能证明;且**没有** Dart 异常)
+             · 关键事实:手机**仍在前台**(状态栏还在)⇒ 进程**没死** ⇒ 是**画面黑了**
+             · 根因指向:**Impeller + 相机 Texture**(mobile_scanner 7.x 在 Android 上
+               用 `Texture(textureId:)`)⇒ 这套组合在部分国产 ROM 上会让整个
+               Flutter 画面变黑
+             · 退回 Skia(官方支持开关)⇒ 纹理不再走 Impeller 的合成路径
+             · 代价:Impeller 的性能优势没了 ⇒ 对我们(界面简单)无所谓
+        -->
+        <meta-data
+            android:name="io.flutter.embedding.android.EnableImpeller"
+            android:value="false" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

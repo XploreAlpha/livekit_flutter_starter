@@ -28,6 +28,9 @@ class PairScreen extends StatefulWidget {
   State<PairScreen> createState() => _PairScreenState();
 }
 
+/// ⭐ 打点用的配对服务基址(全局;进页面时刷新一次)。
+String _pairBaseGlobal = '';
+
 class _PairScreenState extends State<PairScreen> {
   final _controller = TextEditingController();
   final _codeController = TextEditingController();
@@ -36,15 +39,23 @@ class _PairScreenState extends State<PairScreen> {
   bool _busy = false;
   String _error = '';
 
+  /// ⭐ **心跳打点**(2026-12-18):每 3 秒报一次 ⇒ 用来区分
+  /// 「**进程死了**」(心跳断)vs「**活着但画面黑**」(心跳继续)。
+  Timer? _hb;
+
   @override
   void initState() {
     super.initState();
+    _hb = Timer.periodic(const Duration(seconds: 3), (_) {
+      unawaited(trace(_pairBaseGlobal, 'hb'));
+    });
     // ⭐ 读上次记住的 ⇒ 打开就能直接连(真·零配置)
     unawaited(_restore());
   }
 
   @override
   void dispose() {
+    _hb?.cancel();
     _controller.dispose();
     _codeController.dispose();
     super.dispose();
@@ -71,7 +82,10 @@ class _PairScreenState extends State<PairScreen> {
       _busy = true;
       _error = '';
     });
-    _ScannerPageState.setPairBase(_payload?.pairBase ?? '');
+    // ⭐ 打点基址:优先当前 payload ⇒ 否则用**上次记住的**(首次扫码时 payload 还是 null)
+    final base = _payload?.pairBase ?? (await PairStore.loadPayload())?.pairBase ?? '';
+    _pairBaseGlobal = base;
+    _ScannerPageState.setPairBase(base);
     final raw = await Navigator.of(context).push<String>(
       MaterialPageRoute(
         builder: (_) => const _ScannerPage(),
@@ -333,6 +347,9 @@ class _ScannerPageState extends State<_ScannerPage> {
   /// 打点用的配对服务基址(全局;扫码页拿不到 payload ⇒ 用全局那份)。
   static String _pairBase = '';
 
+  /// ⭐ **扫到了 ⇒ 把 MobileScanner 从树上摘掉**(见 onDetect 的注释)
+  bool _scanned = false;
+
   @visibleForTesting
   static void setPairBase(String base) => _pairBase = base;
 
@@ -349,35 +366,40 @@ class _ScannerPageState extends State<_ScannerPage> {
       backgroundColor: Colors.black,
       body: Stack(
         children: [
-          MobileScanner(
-            controller: _scannerController,
-            onDetect: (capture) async {
-              // ⭐ 扫到第一个有内容的码就返回
-              for (final barcode in capture.barcodes) {
-                final raw = barcode.rawValue;
-                if (raw != null && raw.trim().isNotEmpty) {
-                  // 🚨🚨🚨 **必须先停相机再 pop**(2026-12-18 实测)
-                  //
-                  // **现象**:扫完码 ⇒ **整个 App 变黑屏**(码输入框其实已经渲染好了,
-                  //   背景里的 `scanned-code-required` 打点能证明)⇒ 用户只看到一片黑。
-                  //
-                  // **判断**:相机预览的纹理在 route pop 后**没被释放**
-                  //   ⇒ Android 上 GPU/纹理状态坏掉 ⇒ 整个 Flutter 视图变黑
-                  //   ⇒ ⭐ 与"昨天能出声那次没扫码"完全吻合(⇒ 扫码必黑、不扫不黑)
-                  //
-                  // ⇒ **先 `stop()` 停相机(释放纹理),再 pop**
-                  try {
-                    await _scannerController.stop();
-                    unawaited(trace(_pairBase, 'scanner-stopped'));
-                  } catch (e) {
-                    unawaited(trace(_pairBase, 'scanner-stop-failed', '$e'));
+          if (!_scanned)
+            MobileScanner(
+              controller: _scannerController,
+              onDetect: (capture) async {
+                // ⭐ 扫到第一个有内容的码就返回
+                for (final barcode in capture.barcodes) {
+                  final raw = barcode.rawValue;
+                  if (raw != null && raw.trim().isNotEmpty) {
+                    if (_scanned) return;
+                    _scanned = true;
+                    // 🚨🚨🚨 **必须先把 MobileScanner 从树上摘掉**(2026-12-18 实测)
+                    //
+                    // **现象**:扫完码 ⇒ 界面停留一秒 ⇒ **整屏黑**。
+                    //   而服务器打点 `scanned-code-required` 证明**表单已经渲染好了**
+                    //   ⇒ ⇒ **黑的不是页面,是相机那一层**。
+                    //
+                    // **关键机制**:Android 上 `PlatformView`(相机预览)是**独立图层**
+                    //   ⇒ **永远盖在 Flutter 内容之上** ⇒ 相机一旦停掉/黑掉,
+                    //   它就把底下的表单**整片遮住** ⇒ 用户只看到黑屏。
+                    //   ⇒ 只 `stop()` 相机**不够**(平台视图还在,只是变黑);
+                    //   ⇒ **必须让组件离开树**(平台视图随之销毁)。
+                    setState(() {
+                      // 摘掉 MobileScanner ⇒ 纹理随组件一起销毁
+                    });
+                    await WidgetsBinding.instance.endOfFrame;
+                    // ⚠️ **不再显式 stop()**(2026-12-18):
+                    //   组件离开树时 dispose 会自己停相机 ⇒ 少走一条 native 路径
+                    //   (之前显式 stop() 之后症状没变 ⇒ 相机停止本身不是黑屏的根因)
+                    if (mounted) Navigator.of(context).pop(raw);
+                    return;
                   }
-                  if (mounted) Navigator.of(context).pop(raw);
-                  return;
                 }
-              }
-            },
-          ),
+              },
+            ),
           SafeArea(
             child: Column(
               children: [
