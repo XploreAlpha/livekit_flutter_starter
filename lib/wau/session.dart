@@ -262,6 +262,13 @@ class WauSession extends ChangeNotifier {
       _micOn = false;
       _camOn = false;
 
+      // ⭐⭐ **打点:进房时麦克风就是关的**(2026-12-29)
+      //   🚨 **为什么**:以前「麦克风被关了」能靠 `stage=mic-off` 定位
+      //     (2026-12-18 教训:用户以为还在语音模式 ⇒ 说了半天没反应)
+      //   ⇒ 现在默认关 ⇒ **若不打点**,下次「怎么不答我了」就分不清
+      //     「从没开过」还是「开了又被关」⇒ 明确打一发 by-default
+      unawaited(trace(_traceBase(), 'mic-off', 'by-default'));
+
       // ⭐ **文字通道**(topic lk.chat / lk.transcription)跟着房间一起开
       _startChat();
 
