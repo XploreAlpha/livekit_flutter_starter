@@ -263,9 +263,21 @@ class _RoomScreenState extends State<RoomScreen> {
         children: [
           _agentWave(theme, height: 140),
           const SizedBox(height: 16),
-          Text('语音模式 · 摄像头已关(语音是通的)', style: theme.textTheme.bodyMedium),
+          // ⭐⭐ **麦克风状态提示**(2026-12-29:麦克风改成**默认关**)
+          //   ⇒ 进房时麦是关的 ⇒ 必须明说「点麦克风说话」,否则用户以为坏了
+          Text(
+            _s.micOn
+                ? '语音模式 · 正在聆听(说完 30 秒没人说话会自动关麦)'
+                : '语音模式 · 麦克风已关(点下面的麦克风图标开始说话)',
+            style: theme.textTheme.bodyMedium,
+          ),
           const SizedBox(height: 4),
-          Text('想给主机看画面就点下面的摄像头按钮', style: theme.textTheme.bodySmall),
+          Text(
+            _s.micOn
+                ? '想给主机看画面就点下面的摄像头按钮'
+                : '平时麦克风是关着的 ⇒ 省电、也不费转写额度',
+            style: theme.textTheme.bodySmall,
+          ),
           const SizedBox(height: 12),
           // ⭐⭐ **完整结果卡片**(呈现通道):耳朵听口播,这里能翻出全文
           _answerCard(context),

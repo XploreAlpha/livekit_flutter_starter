@@ -51,7 +51,19 @@ class WauSession extends ChangeNotifier {
 
   WauSessionState _state = WauSessionState.idle;
   String _lastError = '';
-  bool _micOn = true;
+
+  /// ⭐⭐ **麦克风默认关**(2026-12-29 改:原来是 true)
+  ///
+  /// 🚨 **为什么改**(用户明确要求「常开不适合平时使用」):
+  ///   · 麦克风常开 ⇒ 一直录音、**一直烧 ASR 额度**(阿里按音频时长计费,静音也计)
+  ///   · 麦克风常开 ⇒ 背景噪音/旁人说话也可能触发一轮
+  ///   · 麦克风常开 ⇒ 隐私上「一直在听」
+  ///
+  /// ⇒ 改成 **「按需开会话」**:
+  ///   · 进房 **默认关麦**(安静、0 额度、麦克风图标不亮)
+  ///   · 点麦克风按钮 ⇒ 进连续会话(可追问,麦一直开着)
+  ///   · 空闲 30 秒没人声 ⇒ 自动关麦(=退出会话,见 [_armIdleTimer])
+  bool _micOn = false;
   bool _camOn = false;
   String _roomName = '';
   String _identity = '';
@@ -242,10 +254,12 @@ class WauSession extends ChangeNotifier {
       _roomName = room.name ?? '';
       _identity = token.identity;
 
-      // 🚨 **麦克风默认开**(这是语音遥控器)⇒ 摄像头默认关(省电 + 隐私)
-      await room.localParticipant?.setMicrophoneEnabled(true);
+      // ⭐⭐ **麦克风默认关**(2026-12-29,「按需开会话」)
+      //   ⇒ 这里**不发布**麦克风音轨(等价 setMicrophoneEnabled(false))
+      //   ⇒ 用户点麦克风按钮才开始听;空闲 30 秒自动关(见 _armIdleTimer)
+      //   ⚠️ 之前是**默认开**(语音遥控器)⇒ 平时一直录音 + 一直烧 ASR 额度
       await room.localParticipant?.setCameraEnabled(false);
-      _micOn = true;
+      _micOn = false;
       _camOn = false;
 
       // ⭐ **文字通道**(topic lk.chat / lk.transcription)跟着房间一起开
@@ -277,6 +291,9 @@ class WauSession extends ChangeNotifier {
       await cancel();
     }
     _cancels.clear();
+    // ⭐ 收掉空闲计时器(2026-12-29)⇒ 别在断开后还去 toggleMic
+    _idleTimer?.cancel();
+    _idleTimer = null;
     _stopChat();
     try {
       await _room?.disconnect();
@@ -301,10 +318,51 @@ class WauSession extends ChangeNotifier {
       _micOn = want;
       // ⭐ **打点**:服务器侧能看到 mic muted ⇒ 手机端自证"是谁关的"
       unawaited(trace(_traceBase(), want ? 'mic-on' : 'mic-off', reason));
+      // ⭐⭐ **空闲自动关麦**(2026-12-29)
+      if (want) {
+        _armIdleTimer();
+      } else {
+        _idleTimer?.cancel();
+        _idleTimer = null;
+      }
     } catch (e) {
       _lastError = '麦克风切换失败:$e';
     }
     notifyListeners();
+  }
+
+  // ── 空闲自动关麦(2026-12-29)────────────────────────────────
+  //
+  // ⭐⭐ **为什么**:
+  //   「按需开会话」⇒ 用户点麦克风才开始听 ⇒ 说完不该一直开着
+  //   ⇒ 空闲自动关 ⇒ 回到"平时"状态(安静、不烧额度、隐私上不一直在听)
+  //
+  // ⭐ **判据**:`_localLevel`(服务器算好的**本地**说话人音量,0..1)
+  //   ⇒ 有人声就重置计时;连续 [_idleMicTimeout] 秒没人声 ⇒ 自动关麦
+  //
+  // ⚠️ **只关不误开**:`toggleMic` 是**翻转**语义
+  //   ⇒ 麦克风已经关着时**绝不能再触发**它(会把关的翻成开的!)
+  //   ⇒ 回调里必须判 `_micOn`
+
+  /// 空闲多久自动关麦(秒级)。
+  ///
+  /// ⚠️ **调大** ⇒ 更不容易打断长思考/追问后的思考时间
+  /// ⚠️ **调小** ⇒ 更省额度、更早回到"平时"
+  static const Duration _idleMicTimeout = Duration(seconds: 30);
+
+  /// 人声音量高过这个值 ⇒ 算"有人在说话"(⇒ 重置空闲计时)。
+  static const double _voiceActivityLevel = 0.05;
+
+  Timer? _idleTimer;
+
+  /// (重)起「空闲自动关麦」计时器。
+  void _armIdleTimer() {
+    _idleTimer?.cancel();
+    _idleTimer = Timer(_idleMicTimeout, () {
+      // ⚠️ **必须判 `_micOn`**:已经关了再 toggle 会把它翻成开!
+      if (!_micOn) return;
+      unawaited(toggleMic(reason: 'by-idle'));
+    });
   }
 
   /// 摄像头开关(给主机看实时画面)。
@@ -383,6 +441,17 @@ class WauSession extends ChangeNotifier {
         // ⭐ 优先用接线员广播的值;没有才用服务器算的音量
         _remoteLevel = _remoteLevel > 0 ? _remoteLevel : (_speakersParticipant(e.speakers)?.audioLevel ?? 0);
         _localLevel = _speakersParticipant(e.speakers, local: true)?.audioLevel ?? 0;
+        // ⭐⭐ **有人声 ⇒ 重置「空闲自动关麦」计时**(2026-12-29)
+        //   ⇒ 说得越久越不会被打断;说完 30 秒没人声 ⇒ 自动关麦
+        //
+        // ⚠️ **两个信号都要重置**:
+        //   ① 本地音量高 ⇒ **用户**正在说(长句子 ⇒ 事件会持续来 ⇒ 不会中途关麦)
+        //   ② 远端音量高 ⇒ **维斯正在说** ⇒ 给用户留出完整的 30 秒来回答它的反问
+        //      (否则「维斯问完 → 用户想 30 秒 → 麦已关」⇒ 用户的回答丢了)
+        if (_micOn &&
+            (_localLevel > _voiceActivityLevel || _remoteLevel > _voiceActivityLevel)) {
+          _armIdleTimer();
+        }
         notifyListeners();
       }),
     );
