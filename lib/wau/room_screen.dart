@@ -116,6 +116,11 @@ class _RoomScreenState extends State<RoomScreen> {
       _screenState = toText ? WauAgentScreenState.transcription : WauAgentScreenState.visualizer;
     });
 
+    // ⭐⭐ **告诉服务器我在哪个模式**(2026-12-29)
+    //   ⇒ 文字模式 ⇒ 服务器**不出声**(只推文字)
+    //   ⇒ 也顺带解决「同一段话显示两遍」
+    unawaited(_s.setUiMode(toText ? 'text' : 'voice'));
+
     if (toText) {
       // ⭐ **文字模式自动静音麦克风**
       //   (不然环境噪音会被 STT 当成一轮,插话回答)
@@ -392,7 +397,7 @@ class _RoomScreenState extends State<RoomScreen> {
       //   ⇒ dup=true 的(服务端标的)在**文字模式**下不重复渲染
       //   ⚠️ 语音模式**不受影响**(那里看不到气泡列表,卡片是唯一的文字)
       for (final a in _s.answers)
-        if (!a.dup) _ChatItem.at(a.at, answer: a),
+        _ChatItem.at(a.at, answer: a),
     ]..sort((a, b) => a.at.compareTo(b.at));
 
     return ListView.builder(
@@ -403,7 +408,15 @@ class _RoomScreenState extends State<RoomScreen> {
         final it = items[index];
         return Padding(
           padding: const EdgeInsets.only(bottom: 12),
-          child: it.dialogue != null ? _MessageBubble(message: it.dialogue!) : _AnswerBubble(answer: it.answer!),
+          // ⭐⭐ **dup 的答案 ⇒ 普通气泡**(2026-12-29)
+        //   ⇒ 文字模式下服务器**不发 Chunk** ⇒ 这条是**唯一**来源
+        //   ⇒ 渲染成「完整结果」卡片会多一个「完整结果」标题 ⇒ 不好看
+        //   ⇒ 而执行场景(dup=false)的卡片是**更长的全文** ⇒ 仍然保留
+        child: it.dialogue != null
+            ? _MessageBubble(message: it.dialogue!)
+            : (it.answer!.dup
+                ? _PlainBubble(text: it.answer!.text)
+                : _AnswerBubble(answer: it.answer!)),
         );
       },
     );
@@ -836,6 +849,47 @@ class _ChatItem {
   final DateTime at;
   final lk.ReceivedMessage? dialogue;
   final WauAnswer? answer;
+}
+
+/// ⭐⭐ **普通气泡**(2026-12-29):只显示文字,没有「完整结果」标题。
+///
+/// ⭐ **用在哪儿**:文字模式下,对话答案由**呈现通道**(`wau-answer`)单独送到
+///   (服务端在文字模式**不发 ChatChunk** ⇒ 不会有第二个气泡 ⇒ 不会重复)
+///   ⇒ 这里就渲染成普通气泡,和语音模式下 agent 说话的样子一致。
+class _PlainBubble extends StatelessWidget {
+  const _PlainBubble({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.9),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: cs.surfaceContainerHighest,
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(18),
+              topRight: Radius.circular(18),
+              bottomRight: Radius.circular(18),
+              bottomLeft: Radius.circular(4),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Text(
+              text,
+              style: theme.textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// ⭐ **完整结果气泡**(手机上可展开的正文卡)。

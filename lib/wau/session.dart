@@ -41,6 +41,13 @@ class WauSession extends ChangeNotifier {
   /// ⭐ 拍照走 data message 的 topic。
   static const String photoTopic = 'wau-photo';
 
+  /// ⭐⭐ **界面模式通道**(2026-12-29):语音 / 文字
+  ///
+  /// ⇒ 切换时告诉服务器 ⇒ **文字模式不出声**
+  /// (切文字模式通常就是「旁边有人/不方便出声」⇒ 它再念一遍就白切了)
+  /// ⇒ 服务器默认 voice(宁可出声也别哑)
+  static const String modeTopic = 'wau-mode';
+
   /// ⚠️ **懒建**:只有真的进房时才建 `lk.Room`
   ///   (Room 会拉起 livekit_ffi 的原生库 ⇒ 单元测试里建不出来
   ///    ⇒ UI 测试不连房也能跑)
@@ -269,6 +276,10 @@ class WauSession extends ChangeNotifier {
       //     「从没开过」还是「开了又被关」⇒ 明确打一发 by-default
       unawaited(trace(_traceBase(), 'mic-off', 'by-default'));
 
+      // ⭐⭐ **连上就报一次界面模式**(2026-12-29)
+      //   ⇒ 重连后服务器才知道我在文字模式(否则会以为还在语音模式 ⇒ 照样念)
+      unawaited(setUiMode(_uiMode));
+
       // ⭐ **文字通道**(topic lk.chat / lk.transcription)跟着房间一起开
       _startChat();
 
@@ -406,6 +417,31 @@ class WauSession extends ChangeNotifier {
       topic: photoTopic,
     );
   }
+
+  /// ⭐⭐ **告诉服务器我在哪个模式**(2026-12-29)
+  ///
+  /// ⇒ 文字模式 ⇒ 服务器**不发 TTS** ⇒ 只推文字、不念
+  /// ⇒ 也顺带解决「同一段话显示两遍」(文字模式下只剩呈现通道一条)
+  ///
+  /// ⚠️ 发送失败**不影响使用**⇒ 服务器保持 voice(仍会念)⇒ 宁可念也别哑
+  Future<void> setUiMode(String mode) async {
+    _uiMode = mode == 'text' ? 'text' : 'voice';
+    try {
+      final participant = _room?.localParticipant;
+      if (participant == null) return;
+      await participant.publishData(
+        utf8.encode(jsonEncode({'mode': _uiMode})),
+        reliable: true,
+        topic: modeTopic,
+      );
+    } catch (e) {
+      debugPrint('[wau] 上报界面模式失败:$e');
+    }
+  }
+
+  /// ⭐ 当前界面模式(text/voice)。
+  String get uiMode => _uiMode;
+  String _uiMode = 'voice';
 
   /// 订阅房间事件(⚠️ 2.15 的新 API)。
   void _listen() {
