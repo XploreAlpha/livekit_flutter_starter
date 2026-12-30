@@ -262,21 +262,29 @@ class _RoomScreenState extends State<RoomScreen> {
         mainAxisSize: MainAxisSize.min,
         children: [
           _agentWave(theme, height: 140),
-          const SizedBox(height: 16),
-          // ⭐⭐ **麦克风状态提示**(2026-12-29:麦克风改成**默认关**)
-          //   ⇒ 进房时麦是关的 ⇒ 必须明说「点麦克风说话」,否则用户以为坏了
-          Text(
-            _s.micOn
-                ? '语音模式 · 正在聆听(说完 30 秒没人说话会自动关麦)'
-                : '语音模式 · 麦克风已关(点下面的麦克风图标开始说话)',
-            style: theme.textTheme.bodyMedium,
-          ),
-          const SizedBox(height: 4),
-          Text(
-            _s.micOn
-                ? '想给主机看画面就点下面的摄像头按钮'
-                : '平时麦克风是关着的 ⇒ 省电、也不费转写额度',
-            style: theme.textTheme.bodySmall,
+          const SizedBox(height: 14),
+          // ⭐⭐ **麦克风状态提示**(2026-12-29)
+          //   ⚠️ **要短**:之前两行长文案啰嗦、也不美观(用户实机反馈)
+          //   ⇒ 只留**一行 + 一个图标**,与文字模式的提示同款样式(视觉统一)
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                _s.micOn ? Icons.mic : Icons.mic_off,
+                size: 13,
+                color: _s.micOn ? theme.colorScheme.primary : theme.colorScheme.outline,
+              ),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  _s.micOn ? '正在聆听' : '点麦克风图标开始说话',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: _s.micOn ? theme.colorScheme.primary : theme.colorScheme.outline,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           // ⭐⭐ **完整结果卡片**(呈现通道):耳朵听口播,这里能翻出全文
@@ -580,7 +588,10 @@ class _RoomScreenState extends State<RoomScreen> {
       WauSessionState.connected => (Icons.mic, '主机已连接', Colors.green),
       WauSessionState.reconnecting => (Icons.sync, '重连中…', Colors.orange),
       WauSessionState.failed => (Icons.error_outline, '与主机的连接断了', theme.colorScheme.error),
-      WauSessionState.idle => (Icons.circle_outlined, '未连接', theme.colorScheme.outline),
+      // ⭐⭐ 「已结束」而不是「未连接」(2026-12-29)
+      //   ⇒ 这个状态只出现在**从房间断开之后**(首页是配对页,不显示这行)
+      //   ⇒ 「未连接」会让人以为是故障 ⇒ 其实是**你刚按了挂断**
+      WauSessionState.idle => (Icons.check_circle_outline, '已结束', theme.colorScheme.outline),
     };
 
     return Row(
@@ -645,24 +656,30 @@ class _RoomScreenState extends State<RoomScreen> {
   }
 
   /// 麦克风(官方在图标右边塞了一个**本地**音量条)。
+  ///
+  /// ⭐⭐ **它就是「通话开关」**(2026-12-29):点一下开麦(维斯开始听)、再点一下关麦
+  ///   ⇒ tooltip 说明清楚 ⇒ 别再和橙色的「结束并返回」混淆
   Widget _micButton(BuildContext context) {
-    return FloatingGlassButton(
-      sfIcon: _s.micOn ? sf.SFIcons.sf_microphone_fill : sf.SFIcons.sf_microphone_slash_fill,
-      subWidget: _s.micOn
-          ? SizedBox(
-              width: 15,
-              height: 15,
-              child: WauAudioVisualizer(
-                audioTrack: _s.localAudioTrack,
-                participant: _s.room?.localParticipant,
-                options: const WauVisualizerOptions(barCount: 5, spacing: 1),
-                // ⭐ 本地音量也用服务器侧的值(Android 上一致)
-                level: _s.localAudioLevel,
-                isSpeaking: _s.localAudioLevel > 0.02,
-              ),
-            )
-          : null,
-      onTap: () => _s.toggleMic(),
+    return Tooltip(
+      message: _s.micOn ? '结束对话(维斯停止听)' : '开始说话(维斯开始听)',
+      child: FloatingGlassButton(
+        sfIcon: _s.micOn ? sf.SFIcons.sf_microphone_fill : sf.SFIcons.sf_microphone_slash_fill,
+        subWidget: _s.micOn
+            ? SizedBox(
+                width: 15,
+                height: 15,
+                child: WauAudioVisualizer(
+                  audioTrack: _s.localAudioTrack,
+                  participant: _s.room?.localParticipant,
+                  options: const WauVisualizerOptions(barCount: 5, spacing: 1),
+                  // ⭐ 本地音量也用服务器侧的值(Android 上一致)
+                  level: _s.localAudioLevel,
+                  isSpeaking: _s.localAudioLevel > 0.02,
+                ),
+              )
+            : null,
+        onTap: () => _s.toggleMic(),
+      ),
     );
   }
 
@@ -693,17 +710,25 @@ class _RoomScreenState extends State<RoomScreen> {
     );
   }
 
-  /// 挂断(官方那个电话按钮的位置)。
+  /// 结束并返回(**彻底断开房间**)。
+  ///
+  /// ⭐⭐ **2026-12-29 改:红色 + tooltip**(用户反馈「长得像通话键,点了就断开」)
+  ///   · 原来用**官方琥珀色** + 电话图标 ⇒ 看着像「通话」⇒ 误以为点一下就开始语音
+  ///   · 现在改成**红色**(手机上红色 = 挂断/结束,通用约定)+ tooltip 说明
+  ///   · ⚠️ **日常的「通话/挂断」是麦克风键**(点一下开麦/再点关麦)
   Widget _hangupButton(BuildContext context) {
-    return FloatingGlassButton(
-      sfIcon: sf.SFIcons.sf_phone_down_fill,
-      // 官方用的 `LKColorPaletteLight().fgModerate`(#F7B752 琥珀色)
-      iconColor: const Color(0xFFF7B752),
-      onTap: () async {
-        await _s.disconnect();
-        if (!mounted) return;
-        Navigator.of(context).popUntil((r) => r.isFirst);
-      },
+    return Tooltip(
+      message: '结束并返回配对页',
+      child: FloatingGlassButton(
+        sfIcon: sf.SFIcons.sf_phone_down_fill,
+        // ⭐ **红色 = 挂断**(手机通用约定)⇒ 不再像「通话键」
+        iconColor: const Color(0xFFE5484D),
+        onTap: () async {
+          await _s.disconnect();
+          if (!mounted) return;
+          Navigator.of(context).popUntil((r) => r.isFirst);
+        },
+      ),
     );
   }
 }
