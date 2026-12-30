@@ -32,6 +32,7 @@ import 'audio_visualizer.dart';
 import 'color_palette.dart';
 import 'floating_glass.dart';
 import 'message_bar.dart';
+import 'pair_screen.dart';
 import 'session.dart';
 import 'trace.dart';
 import 'theme.dart';
@@ -195,21 +196,48 @@ class _RoomScreenState extends State<RoomScreen> {
 
     return Theme(
       data: buildLiveKitTheme(isLight: !isDark),
-      child: AnimatedBuilder(
-        animation: _s,
-        builder: (context, _) {
-          _scrollToBottomIfNeeded();
-          return Scaffold(
-            backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-            body: Stack(
-              children: [
-                Positioned.fill(child: _body(context)),
-                Positioned(left: 0, right: 0, top: 0, child: _errorBanner(context)),
-                Positioned(left: 0, right: 0, bottom: 0, child: _bottom(context)),
-              ],
-            ),
-          );
+      // ⭐⭐ **拦系统返回键**(2026-12-29 修)
+      //
+      // 🚨 **原来**:RoomScreen 是 PairScreen 用 `pushReplacement` 换进来的
+      //   ⇒ 导航栈里**下面没有页面**
+      //   ⇒ 系统返回键把 App **直接退掉**,而 LiveKit 连接**留在后台**
+      //   ⇒ 用户以为退出了,其实手机还在往主机传音频(隐私!)
+      // ⇒ 现在:返回 = **断开房间 + 回配对页**(和橙色挂断键一个效果)
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          unawaited(_onSystemBack());
         },
+        child: AnimatedBuilder(
+          animation: _s,
+          builder: (context, _) {
+            _scrollToBottomIfNeeded();
+            return Scaffold(
+              backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+              body: Stack(
+                children: [
+                  Positioned.fill(child: _body(context)),
+                  Positioned(left: 0, right: 0, top: 0, child: _errorBanner(context)),
+                  Positioned(left: 0, right: 0, bottom: 0, child: _bottom(context)),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  /// ⭐⭐ **系统返回键** = 断开房间 + 回配对页(2026-12-29 修)
+  ///
+  /// ⇒ 和橙色「结束并返回」键一个效果,只是不用去够那个角
+  Future<void> _onSystemBack() async {
+    await _s.disconnect();
+    if (!mounted) return;
+    unawaited(
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => PairScreen(session: _s)),
       ),
     );
   }
