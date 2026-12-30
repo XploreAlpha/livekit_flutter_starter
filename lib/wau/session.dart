@@ -492,9 +492,16 @@ class WauSession extends ChangeNotifier {
           final text = (obj is Map ? obj['text'] : null)?.toString() ?? '';
           if (text.trim().isEmpty) return;
           final agent = (obj is Map ? obj['agent'] : null)?.toString() ?? '';
+          // ⭐ 解析 dup(2026-12-29)⇒ 文字模式下据此避免重复渲染
+          final dup = (obj is Map ? obj['dup'] : null) == true;
           answers.insert(
             0,
-            WauAnswer(text: text.trim(), agent: agent, at: DateTime.now()),
+            WauAnswer(
+              text: text.trim(),
+              agent: agent,
+              at: DateTime.now(),
+              dup: dup,
+            ),
           );
           notifyListeners();
         } catch (err) {
@@ -582,7 +589,12 @@ bool mergeWauMessage(List<lk.ReceivedMessage> messages, lk.ReceivedMessage m) {
 
 /// ⭐ **一条完整结果**(2026-12-17 呈现通道)。
 class WauAnswer {
-  const WauAnswer({required this.text, this.agent = '', required this.at});
+  const WauAnswer({
+    required this.text,
+    this.agent = '',
+    required this.at,
+    this.dup = false,
+  });
 
   /// 完整正文(已剔除内部段落)。
   final String text;
@@ -592,4 +604,14 @@ class WauAnswer {
 
   /// 到达时间。
   final DateTime at;
+
+  /// ⭐⭐ **这段内容气泡里已经有了**(2026-12-29)
+  ///
+  /// ⇒ **对话场景**:同一段话走了两条通道
+  ///   (呈现通道 `wau-answer` + 框架转写通道 `lk.transcription`)
+  ///   ⇒ 手机上会**出现两遍** ⇒ 重复
+  /// ⇒ 服务端标了 `dup=true` ⇒ **文字模式下不重复渲染**(气泡里已有)
+  /// ⇒ **语音模式仍显示**(那是唯一能看到「它说了什么」的地方)
+  /// ⇒ **执行场景**是 `dup=false`(卡片是更长的全文,气泡只有结论)⇒ 不是重复
+  final bool dup;
 }

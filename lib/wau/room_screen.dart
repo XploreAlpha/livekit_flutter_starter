@@ -386,7 +386,13 @@ class _RoomScreenState extends State<RoomScreen> {
     //   · 完整结果(我们自己的 data message)⇒ 正文卡
     final items = <_ChatItem>[
       for (final m in messages) _ChatItem.at(m.timestamp, dialogue: m),
-      for (final a in _s.answers) _ChatItem.at(a.at, answer: a),
+      // ⭐⭐ **跳过 dup 的完整结果**(2026-12-29)
+      //   对话场景:这段话**已经**由框架的转写通道渲染成气泡了
+      //   ⇒ 再渲染一遍「完整结果」⇒ **同一段话出现两遍**
+      //   ⇒ dup=true 的(服务端标的)在**文字模式**下不重复渲染
+      //   ⚠️ 语音模式**不受影响**(那里看不到气泡列表,卡片是唯一的文字)
+      for (final a in _s.answers)
+        if (!a.dup) _ChatItem.at(a.at, answer: a),
     ]..sort((a, b) => a.at.compareTo(b.at));
 
     return ListView.builder(
