@@ -237,7 +237,9 @@ class _RoomScreenState extends State<RoomScreen> {
     if (!mounted) return;
     unawaited(
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => PairScreen(session: _s)),
+        MaterialPageRoute(
+          builder: (_) => PairScreen(session: _s, autoConnect: false),
+        ),
       ),
     );
   }
@@ -754,7 +756,19 @@ class _RoomScreenState extends State<RoomScreen> {
         onTap: () async {
           await _s.disconnect();
           if (!mounted) return;
-          Navigator.of(context).popUntil((r) => r.isFirst);
+          // ⭐⭐ **必须 pushReplacement 回配对页**(2026-12-29 修)
+          //   🚨 **原来**用 `popUntil((r) => r.isFirst)`:
+          //     RoomScreen 是 PairScreen 用 `pushReplacement` 换进来的
+          //     ⇒ 栈里**只有 RoomScreen 自己** ⇒ 它自己就是 isFirst
+          //     ⇒ **什么都不弹** ⇒ 用户卡在房间里(显示"已结束"却回不去)
+          // ⇒ 现在:直接换成一个新的配对页 ⇒ 能重新扫码/连接
+          unawaited(
+            Navigator.of(context).pushReplacement(
+              MaterialPageRoute(
+                builder: (_) => PairScreen(session: _s, autoConnect: false),
+              ),
+            ),
+          );
         },
       ),
     );

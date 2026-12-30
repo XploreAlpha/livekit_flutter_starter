@@ -308,6 +308,12 @@ class WauSession extends ChangeNotifier {
       // 已经在断了 ⇒ 无所谓
     }
     remotes.clear();
+    // ⭐⭐ **麦克风状态要复位**(2026-12-29 修)
+    //   🚨 **原来**:disconnect 之后 `_micOn` 还是 true
+    //     ⇒ 房间页的麦克风图标**还显示开着**(其实早就断开了)
+    //     ⇒ 用户看着「麦克风开着」却什么都听不见 ⇒ 以为坏了
+    // ⇒ 断开 ⇒ 麦一定是关的
+    _micOn = false;
     _setState(WauSessionState.idle);
   }
 

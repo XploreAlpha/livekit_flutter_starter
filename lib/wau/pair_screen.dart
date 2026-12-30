@@ -20,9 +20,19 @@ import 'session.dart';
 import 'store.dart';
 
 class PairScreen extends StatefulWidget {
-  const PairScreen({super.key, required this.session});
+  const PairScreen({super.key, required this.session, this.autoConnect = true});
 
   final WauSession session;
+
+  /// ⭐⭐ **进页面要不要自动连上**(2026-12-29)
+  ///
+  /// · `true`(**默认**)⇒ **冷启动**路径:打开 app 就直接连上(真·零配置)
+  /// · `false` ⇒ **从房间页「结束」回来**:不自动连 ⇒
+  ///   停在配对页让用户自己决定(扫码 / 点「连接」)
+  ///
+  /// 🚨 **为什么要有这个开关**:
+  ///   「结束并返回」后若还自动连 ⇒ 用户刚点结束就又进房间了 ⇒ 违背意图
+  final bool autoConnect;
 
   @override
   State<PairScreen> createState() => _PairScreenState();
@@ -72,6 +82,9 @@ class _PairScreenState extends State<PairScreen> {
       _controller.text = payload.toJsonString();
       if (code != null) _codeController.text = code;
     });
+    // ⭐⭐ **「结束并返回」回来的 ⇒ 不要自动连**(2026-12-29)
+    //   ⇒ 停在配对页,用户点「连接」或扫码 ⇒ **一步恢复**,且不会"刚结束就连上"
+    if (!widget.autoConnect) return;
     // 直接连 ⇒ 成功就进房间
     await _connect();
   }
