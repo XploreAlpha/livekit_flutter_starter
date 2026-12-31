@@ -400,7 +400,8 @@ class _RoomScreenState extends State<RoomScreen> {
     //   · 对话句(框架的转写通道)⇒ 浅色小气泡
     //   · 完整结果(我们自己的 data message)⇒ 正文卡
     final items = <_ChatItem>[
-      for (final m in messages) _ChatItem.at(m.timestamp, dialogue: m),
+      for (final m in messages)
+        _ChatItem.at(m.timestamp, dialogue: m, isUser: _isMine(m)),
       // ⭐⭐ **跳过 dup 的完整结果**(2026-12-29)
       //   对话场景:这段话**已经**由框架的转写通道渲染成气泡了
       //   ⇒ 再渲染一遍「完整结果」⇒ **同一段话出现两遍**
@@ -423,13 +424,32 @@ class _RoomScreenState extends State<RoomScreen> {
         //   ⇒ 渲染成「完整结果」卡片会多一个「完整结果」标题 ⇒ 不好看
         //   ⇒ 而执行场景(dup=false)的卡片是**更长的全文** ⇒ 仍然保留
         child: it.dialogue != null
-            ? _MessageBubble(message: it.dialogue!)
+            ? _MessageBubble(message: it.dialogue!, isUser: it.isUser)
             : (it.answer!.dup
                 ? _PlainBubble(text: it.answer!.text)
                 : _AnswerBubble(answer: it.answer!)),
         );
       },
     );
+  }
+
+  /// ⭐⭐ **这条消息是不是「我」说的**(2026-12-31)
+  ///
+  /// 🚨 **为什么不能只看 content 类型**:
+  ///   · 手动打字 ⇒ 走 `TextMessageSender` 的本地回显 ⇒ content 是 `UserInput` ✔
+  ///   · **说话**(语音转写)和 **agent 回答**都走 `TranscriptionStreamReceiver`
+  ///     ⇒ content 类型一样 ⇒ **分不出来**
+  /// ⇒ 所以:**看发送者** —— 本地 participant = 我;远端(接线员) = 它
+  bool _isMine(lk.ReceivedMessage m) {
+    final c = m.content;
+    if (c is lk.UserInput || c is lk.UserTranscript) return true;
+    // ⭐⭐ **按文本命中判定**(2026-12-31)
+    //   ⇒ 服务端专门发了一条 `wau-user` 说「你刚说了什么」
+    //   ⇒ 框架转写流里命中这条 ⇒ 就是**你说的话** ⇒ 渲染成用户样式(右/深)
+    //   ⇒ 没命中 ⇒ 是 agent 的话 ⇒ agent 样式(左/浅)
+    final n = WauSession.normText(m.content.text);
+    if (n.isNotEmpty && _s.userSpeechTexts.contains(n)) return true;
+    return false;
   }
 
   /// 摄像头小窗(官方 `buildCameraView`:圆角 15 的本地画面 + 角落的切换按钮)。
@@ -810,11 +830,19 @@ class _RoomScreenState extends State<RoomScreen> {
 
 /// 官方 `_MessageBubble` 的移植版。
 class _MessageBubble extends StatelessWidget {
-  const _MessageBubble({required this.message});
+  const _MessageBubble({required this.message, required this.isUser});
 
   final lk.ReceivedMessage message;
 
-  bool get _isUserMessage => message.content is lk.UserInput || message.content is lk.UserTranscript;
+  /// ⭐⭐ **这条是不是「我」说的**(2026-12-31 修)
+  ///
+  /// 🚨 **原来的 bug**:靠 `content is UserInput/UserTranscript` 判断
+  ///   ⇒ **手动打字**走 `TextMessageSender` 的本地回显 ⇒ content 是 UserInput ⇒ 判对了
+  ///   ⇒ 但**说话**(语音转写)和 **agent 回答**都走 `TranscriptionStreamReceiver`
+  ///   ⇒ content 类型一样 ⇒ **分不出来** ⇒ 用户说的话被渲染成 **agent 样式**
+  ///   ⇒ 屏幕上「我说的话」和「它回的话」长得一模一样 ⇒ **分不清谁在说话**
+  /// ⇒ 现在:由调用方按**发送者**判断(本地 participant = 我)
+  final bool isUser;
 
   @override
   Widget build(BuildContext context) {
@@ -823,7 +851,7 @@ class _MessageBubble extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
-    final isUser = _isUserMessage;
+    final isUser = this.isUser;
     final colorScheme = Theme.of(context).colorScheme;
     final background = isUser ? colorScheme.primary : colorScheme.surfaceContainerHighest;
     final foreground = isUser ? colorScheme.onPrimary : colorScheme.onSurfaceVariant;
@@ -858,11 +886,14 @@ class _MessageBubble extends StatelessWidget {
 ///   · [dialogue] 对话句(框架的转写通道)⇒ 浅色小气泡
 ///   · [answer] 完整结果(我们自己的 data message)⇒ 正文卡
 class _ChatItem {
-  _ChatItem.at(this.at, {this.dialogue, this.answer});
+  _ChatItem.at(this.at, {this.dialogue, this.answer, this.isUser = false});
 
   final DateTime at;
   final lk.ReceivedMessage? dialogue;
   final WauAnswer? answer;
+
+  /// ⭐ 这条对话是不是「我」说的(看发送者,见 _MessageBubble 的注释)
+  final bool isUser;
 }
 
 /// ⭐⭐ **普通气泡**(2026-12-29):只显示文字,没有「完整结果」标题。

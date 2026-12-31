@@ -48,6 +48,9 @@ class WauSession extends ChangeNotifier {
   /// ⇒ 服务器默认 voice(宁可出声也别哑)
   static const String modeTopic = 'wau-mode';
 
+  /// ⭐⭐ **用户语音通道**(2026-12-31):服务端单独发「你说的话」
+  static const String userSpeechTopic = 'wau-user';
+
   /// ⚠️ **懒建**:只有真的进房时才建 `lk.Room`
   ///   (Room 会拉起 livekit_ffi 的原生库 ⇒ 单元测试里建不出来
   ///    ⇒ UI 测试不连房也能跑)
@@ -154,6 +157,11 @@ class WauSession extends ChangeNotifier {
 
   /// 收到一条消息(用户输入 / 用户转写 / 主机回答)。
   void _onMessage(lk.ReceivedMessage m) {
+    // ⭐ **诊断日志**(2026-12-31):打印 content 的真实类型
+    //   ⇒ 「谁说的话渲染成了谁」这类问题,光看画面猜不出来 ⇒ 打出类型才有真相
+    debugPrint(
+      '[wau] msg type=${m.content.runtimeType} text="${m.content.text.replaceAll('\n', ' ')}"',
+    );
     if (mergeWauMessage(messages, m)) {
       notifyListeners();
     }
@@ -474,6 +482,20 @@ class WauSession extends ChangeNotifier {
   String get uiMode => _uiMode;
   String _uiMode = 'voice';
 
+  /// ⭐⭐ **用户这轮说过的话**(2026-12-31)
+  ///
+  /// 🚨 **为什么要有**:
+  ///   手机聊天列表里,「**你说的话**」和「**它回的话**」长得一模一样
+  ///   ⇒ **分不清谁在说话**(用户实测反馈)
+  ///   ⇒ 而框架的转写流里**只有 agent 的话**(Python 侧只 publish `capture_text`)
+  ///   ⇒ 用户的话从哪来、identity 是什么都不确定 ⇒ **不猜**
+  ///   ⇒ 服务端单独发一条 `wau-user` 通道 ⇒ 这里记住 ⇒ 按**文本命中**判用户样式
+  final Set<String> userSpeechTexts = <String>{};
+
+  /// ⭐ 归一化(去标点/空格)⇒ 文本命中判定用
+  static String normText(String s) =>
+      s.replaceAll(RegExp(r'[\s，,。.！!？?、~～…·]+'), '').trim();
+
   /// ⭐ 本次连接**有没有把模式告诉过服务器**(换连接要重发)。
   bool _modePublished = false;
 
@@ -553,6 +575,19 @@ class WauSession extends ChangeNotifier {
             }
           } catch (err) {
             debugPrint('[wau] 说话状态解析失败:$err');
+          }
+          return;
+        }
+        if (e.topic == userSpeechTopic) {
+          try {
+            final obj = jsonDecode(utf8.decode(e.data));
+            final t = (obj is Map ? obj['text'] : null)?.toString() ?? '';
+            if (t.trim().isNotEmpty) {
+              userSpeechTexts.add(normText(t));
+              notifyListeners();
+            }
+          } catch (err) {
+            debugPrint('[wau] 用户语音解析失败:$err');
           }
           return;
         }
