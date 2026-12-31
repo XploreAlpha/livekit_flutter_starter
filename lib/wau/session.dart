@@ -276,9 +276,9 @@ class WauSession extends ChangeNotifier {
       //     「从没开过」还是「开了又被关」⇒ 明确打一发 by-default
       unawaited(trace(_traceBase(), 'mic-off', 'by-default'));
 
-      // ⭐⭐ **连上就报一次界面模式**(2026-12-29)
-      //   ⇒ 重连后服务器才知道我在文字模式(否则会以为还在语音模式 ⇒ 照样念)
-      unawaited(setUiMode(_uiMode));
+      // ⭐⭐ **换连接 ⇒ 模式要重发**(2026-12-31)
+      //   ⇒ 新连接里服务器不知道我在文字模式 ⇒ 会照常念
+      _modePublished = false;
 
       // ⭐ **文字通道**(topic lk.chat / lk.transcription)跟着房间一起开
       _startChat();
@@ -319,6 +319,7 @@ class WauSession extends ChangeNotifier {
       // 已经在断了 ⇒ 无所谓
     }
     remotes.clear();
+    _modePublished = false;
     // ⭐⭐ **麦克风状态要复位**(2026-12-29 修)
     //   🚨 **原来**:disconnect 之后 `_micOn` 还是 true
     //     ⇒ 房间页的麦克风图标**还显示开着**(其实早就断开了)
@@ -425,7 +426,11 @@ class WauSession extends ChangeNotifier {
   ///
   /// ⚠️ 发送失败**不影响使用**⇒ 服务器保持 voice(仍会念)⇒ 宁可念也别哑
   Future<void> setUiMode(String mode) async {
-    _uiMode = mode == 'text' ? 'text' : 'voice';
+    final m = mode == 'text' ? 'text' : 'voice';
+    final changed = m != _uiMode;
+    _uiMode = m;
+    // ⭐ **同一连接内,没变就不重复发**(省一次 data message)
+    if (!changed && _modePublished) return;
     try {
       final participant = _room?.localParticipant;
       if (participant == null) return;
@@ -434,6 +439,7 @@ class WauSession extends ChangeNotifier {
         reliable: true,
         topic: modeTopic,
       );
+      _modePublished = true;
     } catch (e) {
       debugPrint('[wau] 上报界面模式失败:$e');
     }
@@ -442,6 +448,9 @@ class WauSession extends ChangeNotifier {
   /// ⭐ 当前界面模式(text/voice)。
   String get uiMode => _uiMode;
   String _uiMode = 'voice';
+
+  /// ⭐ 本次连接**有没有把模式告诉过服务器**(换连接要重发)。
+  bool _modePublished = false;
 
   /// 订阅房间事件(⚠️ 2.15 的新 API)。
   void _listen() {

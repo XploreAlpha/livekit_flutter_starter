@@ -83,6 +83,12 @@ class _RoomScreenState extends State<RoomScreen> {
     super.initState();
     // 输入框内容变了 ⇒ 发送按钮的可用状态要跟着变
     _msgCtrl.addListener(_onTextChanged);
+    // ⭐⭐ **进房就报一次界面模式**(2026-12-31 修)
+    //   🚨 **原来的 bug**:手机上报的「界面模式」是**上次残留的值**
+    //     ⇒ 上一轮停在文字模式 ⇒ 这一轮重进房间界面却是**语音模式**
+    //     ⇒ 服务器以为在文字模式 ⇒ **不出声** ⇒ 用户以为坏了
+    //   ⇒ 现在:一律按**当前界面**报(进房时界面 = 语音模式 ⇒ 报 voice)
+    unawaited(_s.setUiMode('voice'));
   }
 
   void _onTextChanged() {
