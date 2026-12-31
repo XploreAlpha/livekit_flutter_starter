@@ -492,6 +492,14 @@ class WauSession extends ChangeNotifier {
   ///   ⇒ 服务端单独发一条 `wau-user` 通道 ⇒ 这里记住 ⇒ 按**文本命中**判用户样式
   final Set<String> userSpeechTexts = <String>{};
 
+  /// ⭐⭐ **「你说的话」列表**(2026-12-31)⇒ 直接渲染成**用户气泡**(右/深)
+  ///
+  /// 🚨 **为什么自己发一条通道**:
+  ///   · 框架的转写流里**只有 agent 的话**(Python 侧只 publish `capture_text`)
+  ///   · 用户的话从哪来、identity 是什么 ⇒ 探针验证过 ⇒ **不可靠**
+  ///   ⇒ 服务端单独发 `wau-user` ⇒ 这里渲染 ⇒ **样式与顺序都归我们管**
+  final List<WauUserSpeech> userSpeechs = <WauUserSpeech>[];
+
   /// ⭐ 归一化(去标点/空格)⇒ 文本命中判定用
   static String normText(String s) =>
       s.replaceAll(RegExp(r'[\s，,。.！!？?、~～…·]+'), '').trim();
@@ -584,6 +592,7 @@ class WauSession extends ChangeNotifier {
             final t = (obj is Map ? obj['text'] : null)?.toString() ?? '';
             if (t.trim().isNotEmpty) {
               userSpeechTexts.add(normText(t));
+              userSpeechs.insert(0, WauUserSpeech(text: t.trim(), at: DateTime.now()));
               notifyListeners();
             }
           } catch (err) {
@@ -690,6 +699,17 @@ bool mergeWauMessage(List<lk.ReceivedMessage> messages, lk.ReceivedMessage m) {
     messages.add(m);
   }
   return true;
+}
+
+/// ⭐⭐ **「你说的话」**(2026-12-31,服务端 `wau-user` 通道)
+class WauUserSpeech {
+  const WauUserSpeech({required this.text, required this.at});
+
+  /// 你这轮说的话(转写结果)。
+  final String text;
+
+  /// 到达时间。
+  final DateTime at;
 }
 
 /// ⭐ **一条完整结果**(2026-12-17 呈现通道)。

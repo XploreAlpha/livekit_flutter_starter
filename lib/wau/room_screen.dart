@@ -399,9 +399,17 @@ class _RoomScreenState extends State<RoomScreen> {
     // ⭐⭐ **两类内容按时间混排**(2026-12-17):
     //   · 对话句(框架的转写通道)⇒ 浅色小气泡
     //   · 完整结果(我们自己的 data message)⇒ 正文卡
+    // ⭐⭐ **三类消息,各走各的通道**(2026-12-31)
+    //  ① 「你说的话」⇒ 服务端 `wau-user` 通道 ⇒ **用户样式**(右/深)
+    //  ② 框架转写流 ⇒ agent 的话 ⇒ agent 样式(左/浅)
+    //     ⚠️ **已由 ① 渲染过的要跳过** ⇒ 否则同一段话出现两遍
+    //  ③ 「完整结果」⇒ 服务端 `wau-answer` 通道
     final items = <_ChatItem>[
+      for (final u in _s.userSpeechs)
+        _ChatItem.at(u.at, userSpeech: u),
       for (final m in messages)
-        _ChatItem.at(m.timestamp, dialogue: m, isUser: _isMine(m)),
+        if (!_s.userSpeechTexts.contains(WauSession.normText(m.content.text)))
+          _ChatItem.at(m.timestamp, dialogue: m, isUser: _isMine(m)),
       // ⭐⭐ **跳过 dup 的完整结果**(2026-12-29)
       //   对话场景:这段话**已经**由框架的转写通道渲染成气泡了
       //   ⇒ 再渲染一遍「完整结果」⇒ **同一段话出现两遍**
@@ -423,7 +431,9 @@ class _RoomScreenState extends State<RoomScreen> {
         //   ⇒ 文字模式下服务器**不发 Chunk** ⇒ 这条是**唯一**来源
         //   ⇒ 渲染成「完整结果」卡片会多一个「完整结果」标题 ⇒ 不好看
         //   ⇒ 而执行场景(dup=false)的卡片是**更长的全文** ⇒ 仍然保留
-        child: it.dialogue != null
+        child: it.userSpeech != null
+            ? _UserBubble(text: it.userSpeech!.text)
+            : it.dialogue != null
             ? _MessageBubble(message: it.dialogue!, isUser: it.isUser)
             : (it.answer!.dup
                 ? _PlainBubble(text: it.answer!.text)
@@ -886,14 +896,59 @@ class _MessageBubble extends StatelessWidget {
 ///   · [dialogue] 对话句(框架的转写通道)⇒ 浅色小气泡
 ///   · [answer] 完整结果(我们自己的 data message)⇒ 正文卡
 class _ChatItem {
-  _ChatItem.at(this.at, {this.dialogue, this.answer, this.isUser = false});
+  _ChatItem.at(this.at, {this.dialogue, this.answer, this.userSpeech, this.isUser = false});
 
   final DateTime at;
   final lk.ReceivedMessage? dialogue;
   final WauAnswer? answer;
 
+  /// ⭐⭐ 「你说的话」(服务端 wau-user 通道)⇒ 渲染成用户气泡
+  final WauUserSpeech? userSpeech;
+
   /// ⭐ 这条对话是不是「我」说的(看发送者,见 _MessageBubble 的注释)
   final bool isUser;
+}
+
+/// ⭐⭐ **用户气泡**(2026-12-31):「你说的话」⇒ 右对齐深色
+///
+/// ⭐ **为什么单独一个**:手机聊天列表里,「**你说的话**」和「**它回的话**」
+///   长得一模一样 ⇒ 分不清谁在说话(用户实测反馈)。
+///   ⇒ 「你说的话」走服务端 `wau-user` 通道 ⇒ 这里渲染成**用户样式**
+///   ⇒ 和手动输入的样式**完全一致**(右对齐 + 主色)
+class _UserBubble extends StatelessWidget {
+  const _UserBubble({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Align(
+      alignment: Alignment.centerRight,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.9),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: cs.primary,
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(18),
+              topRight: Radius.circular(18),
+              bottomRight: Radius.circular(4),
+              bottomLeft: Radius.circular(18),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Text(
+              text,
+              style: theme.textTheme.bodyMedium?.copyWith(color: cs.onPrimary),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// ⭐⭐ **普通气泡**(2026-12-29):只显示文字,没有「完整结果」标题。
