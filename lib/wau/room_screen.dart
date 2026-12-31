@@ -134,14 +134,18 @@ class _RoomScreenState extends State<RoomScreen> {
       //   ⇒ ① 打点标明是「文字模式关的」② 界面上**明说**麦克风是静音的
       if (_s.micOn) {
         _mutedByTextMode = true;
-        await _s.toggleMic(reason: 'by-text-mode');
+        // ⚠️ **明确关**(不是 toggleMic 的翻转)⇒ 见 session.setMic 的注释
+        await _s.setMic(false, reason: 'by-text-mode');
       }
       _msgFocus.requestFocus();
     } else {
       // 切回语音模式 ⇒ 把麦克风还回去
       if (_mutedByTextMode) {
         _mutedByTextMode = false;
-        await _s.toggleMic(reason: 'by-voice-mode');
+        // ⭐⭐ **明确开**(不是翻转!)⇒ 2026-12-31 修
+        //   🚨 旧逻辑用 toggleMic(翻转)⇒ 「文字里手动开过麦」时切回来会把麦**关掉**
+        //      ⇒ 用户切回语音模式却说不出话 ⇒ 以为坏了
+        await _s.setMic(true, reason: 'by-voice-mode');
       }
       _msgFocus.unfocus();
     }
@@ -733,7 +737,11 @@ class _RoomScreenState extends State<RoomScreen> {
                 ),
               )
             : null,
-        onTap: () => _s.toggleMic(),
+        onTap: () {
+          // ⭐ 用户手动接管了麦 ⇒ 不再受「文字模式静音」标记影响
+          if (_mutedByTextMode) _mutedByTextMode = false;
+          unawaited(_s.toggleMic());
+        },
       ),
     );
   }

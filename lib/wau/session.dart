@@ -419,6 +419,31 @@ class WauSession extends ChangeNotifier {
     );
   }
 
+  /// ⭐⭐ **明确地把麦设成开/关**(2026-12-31)
+  ///
+  /// 🚨 **为什么不能用 toggleMic**:模式切换是「切到语音 ⇒ 麦**该开**」/「切到文字 ⇒ 麦**该关**」
+  ///   ⇒ 用翻转语义就会出错:
+  ///   「语音(麦开)→ 文字(麦关)→ 文字里手动开麦 → 切回语音」时
+  ///   翻转会把麦**又关掉** ⇒ 切回语音模式却说不出话
+  /// ⇒ 这里用**明确的目标状态**
+  Future<void> setMic(bool on, {String reason = 'by-user'}) async {
+    if (_micOn == on) return;
+    try {
+      await _room?.localParticipant?.setMicrophoneEnabled(on);
+      _micOn = on;
+      unawaited(trace(_traceBase(), on ? 'mic-on' : 'mic-off', reason));
+      if (on) {
+        _armIdleTimer();
+      } else {
+        _idleTimer?.cancel();
+        _idleTimer = null;
+      }
+    } catch (e) {
+      _lastError = '麦克风切换失败:$e';
+    }
+    notifyListeners();
+  }
+
   /// ⭐⭐ **告诉服务器我在哪个模式**(2026-12-29)
   ///
   /// ⇒ 文字模式 ⇒ 服务器**不发 TTS** ⇒ 只推文字、不念
