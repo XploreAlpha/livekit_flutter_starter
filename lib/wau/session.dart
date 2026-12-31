@@ -153,6 +153,14 @@ class WauSession extends ChangeNotifier {
     _transcriptionReceiver = null;
     _textSender = null;
     messages.clear();
+    // ⭐⭐ **一轮会话的内容要一起清**(2026-12-31)
+    //   🚨 **为什么**:原来只清了 `messages`,**`answers`/`userSpeechs` 留着**
+    //   ⇒ 断线重进后,上一轮的 agent 回答**混在新消息里**
+    //   ⇒ 看起来像「你说的话」⇒ 用户分不清谁说的(这正是要修的那个问题)
+    // ⇒ ⇒ 一断线就清空 ⇒ 每次进房都是干净的一轮
+    answers.clear();
+    userSpeechs.clear();
+    userSpeechTexts.clear();
   }
 
   /// 收到一条消息(用户输入 / 用户转写 / 主机回答)。
